@@ -709,7 +709,8 @@ export const App: React.FC = () => {
         />
       )}
 
-      {typeof window !== 'undefined' &&
+      {(import.meta as ImportMeta & { env?: Record<string, string> }).env?.VITE_ENABLE_VERCEL_ANALYTICS === 'true' &&
+        typeof window !== 'undefined' &&
         window.location.protocol === 'https:' &&
         window.location.hostname.endsWith('vercel.app') && (
           <>

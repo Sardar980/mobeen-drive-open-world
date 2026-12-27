@@ -4,7 +4,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/((?!_vercel/|assets/|libs/).*)", "destination": "/index.html" }
   ],
   "headers": [
     {
