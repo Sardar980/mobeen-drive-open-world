@@ -1,0 +1,28 @@
+// Global Gradle init script routing Maven Central through Google's official GCS mirror
+// to prevent HTTP 429 rate-limits on shared cloud build runners.
+def GCS_MIRROR = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+allprojects {
+    buildscript {
+        repositories {
+            all { ArtifactRepository repo ->
+                if (repo instanceof MavenArtifactRepository) {
+                    def url = repo.url.toString()
+                    if (url.startsWith('https://repo.maven.apache.org/maven2') || url.startsWith('https://repo1.maven.org/maven2')) {
+                        repo.setUrl(GCS_MIRROR)
+                    }
+                }
+            }
+        }
+    }
+    repositories {
+        all { ArtifactRepository repo ->
+            if (repo instanceof MavenArtifactRepository) {
+                def url = repo.url.toString()
+                if (url.startsWith('https://repo.maven.apache.org/maven2') || url.startsWith('https://repo1.maven.org/maven2')) {
+                    repo.setUrl(GCS_MIRROR)
+                }
+            }
+        }
+    }
+}

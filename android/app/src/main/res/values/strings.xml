@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Mobeen Drive: Open World</string>
+    <string name="title_activity_main">Mobeen Drive: Open World</string>
+    <string name="package_name">com.mobeendigitalsolutions.mobeendrive</string>
+    <string name="custom_url_scheme">com.mobeendigitalsolutions.mobeendrive</string>
+</resources>
