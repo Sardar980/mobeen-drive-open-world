@@ -3,6 +3,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { DrivingHUD } from './components/DrivingHUD';
 import { GarageScreen } from './components/GarageScreen';
 import { IntroOverlay } from './components/IntroOverlay';
+import { LibraryScreen } from './components/LibraryScreen';
 import { MainLobby } from './components/MainLobby';
 import { MissionsScreen } from './components/MissionsScreen';
 import { MultiplayerLobby } from './components/MultiplayerLobby';
@@ -20,6 +21,7 @@ import { initializeNativeShell, triggerHapticImpact } from './services/NativeBri
 import {
   applyValidatedReward,
   claimDailyLoginReward,
+  clearLocalAuthSession,
   loadProfile,
   loadSettings,
   purchaseUpgrade,
@@ -62,6 +64,7 @@ const INITIAL_TELEMETRY: TelemetryData = {
   cameraMode: 'chase',
   activeChunks: 0,
   drawCalls: 0,
+  wrongWay: false,
 };
 
 const INITIAL_RACE: ActiveRaceState = {
@@ -83,6 +86,7 @@ const INITIAL_RACE: ActiveRaceState = {
   maxJumpMeters: 0,
   maxSpeedHitKmh: 0,
   driftScoreTotal: 0,
+  wrongWay: false,
   claimToken: '',
 };
 
@@ -119,12 +123,10 @@ export const App: React.FC = () => {
   const [weather, setWeather] = useState<WeatherType>('clear');
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('day');
 
-  // Multiplayer live state
   const [mpConnected, setMpConnected] = useState(false);
   const [mpStatus, setMpStatus] = useState('Not connected');
   const [mpRoom, setMpRoom] = useState<MultiplayerRoomState | null>(null);
 
-  // Track last launched driving session for Retry button
   const lastLaunchRef = useRef<{
     mode: 'free_drive' | 'mission' | 'quick_race' | 'multiplayer';
     zoneId: BiomeId;
@@ -145,7 +147,6 @@ export const App: React.FC = () => {
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 4200);
   }, []);
 
-  // Initialize Native Capacitor Shell + Master 3D GameEngine
   useEffect(() => {
     void initializeNativeShell();
     if (!canvasHostRef.current) return;
@@ -186,7 +187,7 @@ export const App: React.FC = () => {
           res.coinsEarned,
           res.xpEarned
         );
-        const updated = recordRaceHistory(
+        let updated = recordRaceHistory(
           rewarded.profile,
           {
             id: `rh-${Date.now()}`,
@@ -207,6 +208,17 @@ export const App: React.FC = () => {
           completed.maxSpeedHitKmh,
           completed.mode === 'multiplayer'
         );
+        if (completed.mission?.championshipId && res.championshipPointsEarned) {
+          const cid = completed.mission.championshipId;
+          updated = {
+            ...updated,
+            championshipPoints: {
+              ...(updated.championshipPoints ?? {}),
+              [cid]: (updated.championshipPoints?.[cid] ?? 0) + res.championshipPointsEarned,
+            },
+          };
+          saveProfile(updated);
+        }
         setProfile(updated);
         if (!updated.isGuest) {
           void mpClientRef.current?.validateEconomyReward(completed.claimToken, res.coinsEarned, res.xpEarned, completed.title).catch(() => {});
@@ -218,7 +230,6 @@ export const App: React.FC = () => {
       }
     };
 
-    // Start real asynchronous asset preloading
     void engine.preloadAssets((p) => {
       setLoadProgress(p);
       if (p.percent >= 100) {
@@ -232,7 +243,6 @@ export const App: React.FC = () => {
       }
     });
 
-    // Expose debug verification hook for QA testing (read-only telemetry + asset load log)
     (window as unknown as Record<string, unknown>).__MOBEEN_ENGINE__ = engine;
 
     return () => {
@@ -242,7 +252,6 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Wire MultiplayerClient callbacks
   useEffect(() => {
     const mp = mpClientRef.current!;
     mp.onConnectionChange = (ok, text) => {
@@ -278,7 +287,6 @@ export const App: React.FC = () => {
     };
   }, [showNotice]);
 
-  // Keep showroom 3D vehicle synced whenever selection/customization changes
   const refreshShowroom = useCallback((p: PlayerProfile, vehicleIdOverride?: string) => {
     const vid = vehicleIdOverride ?? p.selectedVehicleId;
     const spec = getVehicleById(vid);
@@ -286,24 +294,21 @@ export const App: React.FC = () => {
     engineRef.current?.updateShowroomVehicle(vid, cust, p.selectedDriverId);
   }, []);
 
-  const launchDrive = useCallback(
-    (opts: NonNullable<typeof lastLaunchRef.current>) => {
-      lastLaunchRef.current = opts;
-      setWeather(opts.weather);
-      setTimeOfDay(opts.timeOfDay);
-      setShowWorldMap(false);
-      setPaused(false);
-      if (opts.mode !== 'multiplayer' && engineRef.current) {
-        engineRef.current.onNetworkPacketOut = undefined;
-      }
-      engineRef.current?.startDrivingSession({
-        profile: profileRef.current,
-        ...opts,
-      });
-      setScreen('driving');
-    },
-    []
-  );
+  const launchDrive = useCallback((opts: NonNullable<typeof lastLaunchRef.current>) => {
+    lastLaunchRef.current = opts;
+    setWeather(opts.weather);
+    setTimeOfDay(opts.timeOfDay);
+    setShowWorldMap(false);
+    setPaused(false);
+    if (opts.mode !== 'multiplayer' && engineRef.current) {
+      engineRef.current.onNetworkPacketOut = undefined;
+    }
+    engineRef.current?.startDrivingSession({
+      profile: profileRef.current,
+      ...opts,
+    });
+    setScreen('driving');
+  }, []);
 
   const handleExitToLobby = useCallback(() => {
     const dist = engineRef.current?.consumeDistanceKm() ?? 0;
@@ -321,6 +326,15 @@ export const App: React.FC = () => {
     setScreen('lobby');
   }, [refreshShowroom]);
 
+  const handleLogout = useCallback(() => {
+    mpClientRef.current?.disconnect();
+    clearLocalAuthSession();
+    setShowSettings(false);
+    setLinkingGuest(false);
+    setScreen('auth');
+    showNotice('Logged out. Sign in or continue as Guest.');
+  }, [showNotice]);
+
   const handleSettingsChange = (patch: Partial<GameSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
@@ -336,12 +350,9 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-root">
-      {/* Persistent Fullscreen 3D WebGL2 Canvas */}
       <div ref={canvasHostRef} className="webgl-host" />
-
       {toast && <div className="toast-banner">{toast}</div>}
 
-      {/* SCREEN 1: CINEMATIC INTRO */}
       {screen === 'intro' && (
         <IntroOverlay
           progress={loadProgress}
@@ -359,7 +370,6 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* SCREEN 2: AUTHENTICATION / GUEST LINKING */}
       {screen === 'auth' && (
         <AuthScreen
           mpClient={mpClientRef.current!}
@@ -390,7 +400,6 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* SCREEN 3: PREMIUM 3D MAIN LOBBY & DASHBOARD */}
       {screen === 'lobby' && (
         <MainLobby
           profile={profile}
@@ -411,17 +420,12 @@ export const App: React.FC = () => {
               weather: 'clear',
               timeOfDay: 'day',
               aiCount: Math.min(7, maxAllowedAI),
-              laps: 2,
+              laps: 3,
             });
           }}
           onOpenWorldDrive={() => {
             engineRef.current?.audio.playUIClick();
-            launchDrive({
-              mode: 'free_drive',
-              zoneId: 'modern_city',
-              weather: 'clear',
-              timeOfDay: 'day',
-            });
+            launchDrive({ mode: 'free_drive', zoneId: 'modern_city', weather: 'clear', timeOfDay: 'day' });
           }}
           onOpenCareer={() => { engineRef.current?.audio.playUIClick(); setScreen('missions'); }}
           onOpenMissions={() => { engineRef.current?.audio.playUIClick(); setScreen('missions'); }}
@@ -431,22 +435,33 @@ export const App: React.FC = () => {
             refreshShowroom(profile);
             setScreen('garage');
           }}
+          onOpenLibrary={() => { engineRef.current?.audio.playUIClick(); setScreen('library'); }}
           onOpenWorldMap={() => { engineRef.current?.audio.playUIClick(); setShowWorldMap(true); }}
           onOpenStore={() => { engineRef.current?.audio.playUIClick(); setScreen('store'); }}
           onOpenProfile={() => { engineRef.current?.audio.playUIClick(); setScreen('profile'); }}
           onOpenSettings={() => { engineRef.current?.audio.playUIClick(); setShowSettings(true); }}
+          onLogout={handleLogout}
           onRevEngine={() => engineRef.current?.revShowroomEngine()}
         />
       )}
 
-      {/* SCREEN 4: 3D GARAGE, VISUAL CUSTOMIZATION, TUNING & DRIVER */}
+      {screen === 'library' && (
+        <LibraryScreen
+          profile={profile}
+          onBack={() => setScreen('lobby')}
+          onOpenGarage={() => { refreshShowroom(profile); setScreen('garage'); }}
+          onOpenMissions={() => setScreen('missions')}
+          onFastTravel={(zoneId) => {
+            const z = getZoneById(zoneId);
+            launchDrive({ mode: 'free_drive', zoneId, weather: z.defaultWeather, timeOfDay: 'day' });
+          }}
+        />
+      )}
+
       {screen === 'garage' && (
         <GarageScreen
           profile={profile}
-          onBack={() => {
-            refreshShowroom(profile);
-            setScreen('lobby');
-          }}
+          onBack={() => { refreshShowroom(profile); setScreen('lobby'); }}
           onPreviewVehicle={(vid) => refreshShowroom(profile, vid)}
           onSelectVehicle={(vid) => {
             engineRef.current?.audio.playUIClick();
@@ -496,7 +511,6 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* SCREEN 5: 120 CAREER MISSIONS */}
       {screen === 'missions' && (
         <MissionsScreen
           profile={profile}
@@ -518,7 +532,6 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* SCREEN 6: ONLINE MULTIPLAYER LOBBY */}
       {screen === 'multiplayer' && (
         <MultiplayerLobby
           profile={profile}
@@ -531,7 +544,6 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* SCREEN 7: STORE */}
       {screen === 'store' && (
         <StoreScreen
           profile={profile}
@@ -556,7 +568,6 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* SCREEN 8: PROFILE */}
       {screen === 'profile' && (
         <ProfileScreen
           profile={profile}
@@ -568,7 +579,6 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* SCREEN 9: ACTIVE DRIVING HUD */}
       {screen === 'driving' && (
         <DrivingHUD
           telemetry={telemetry}
@@ -604,7 +614,6 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* INTERACTIVE WORLD MAP MODAL */}
       {showWorldMap && (
         <WorldMapModal
           playerPos={telemetry.position}
@@ -628,13 +637,12 @@ export const App: React.FC = () => {
               weather: z.defaultWeather,
               timeOfDay: 'day',
               aiCount: Math.min(7, maxAllowedAI),
-              laps: 2,
+              laps: 3,
             });
           }}
         />
       )}
 
-      {/* SETTINGS MODAL */}
       {showSettings && (
         <SettingsModal
           settings={settings}
@@ -644,6 +652,7 @@ export const App: React.FC = () => {
             engineRef.current?.setSceneMode('intro');
             setScreen('intro');
           }}
+          onLogout={handleLogout}
           onClose={() => setShowSettings(false)}
         />
       )}

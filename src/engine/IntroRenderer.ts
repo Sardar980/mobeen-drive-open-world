@@ -82,7 +82,7 @@ export class IntroRenderer {
     }
     this.cars = [];
 
-    const heroIds = ['ferrari-458-italia', 'mobeen-zenith-hyper', 'huracan-v10-spyder'];
+    const heroIds = ['ferrari-458-italia', 'volt-apex-ev', 'alpine-wrc-rally'];
     heroIds.forEach((id, idx) => {
       const spec = getVehicleById(id);
       const cust = getDefaultCustomization(spec);

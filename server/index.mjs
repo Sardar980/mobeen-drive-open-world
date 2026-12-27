@@ -3,76 +3,114 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
+import { openGameDatabase } from './db.mjs';
+import { sendTransactionalEmail } from './mailer.mjs';
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
-const TOKEN_SECRET = process.env.MOBEEN_TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
+const IS_PROD = process.env.NODE_ENV === 'production';
 const DATA_DIR = path.join(process.cwd(), 'server', 'data');
-const DB_FILE = path.join(DATA_DIR, 'db.json');
-
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
-function loadDb() {
-  try {
-    if (fs.existsSync(DB_FILE)) {
-      return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-    }
-  } catch {
-    // ignore corrupt local dev file
+// Permanent TOKEN_SECRET: required in production, persisted locally in dev (never ephemeral per restart)
+function resolveTokenSecret() {
+  if (process.env.MOBEEN_TOKEN_SECRET && process.env.MOBEEN_TOKEN_SECRET.length >= 32) {
+    return process.env.MOBEEN_TOKEN_SECRET;
   }
-  return { users: {}, friends: {}, friendRequests: {}, claimedTokens: {} };
+  if (IS_PROD) {
+    console.error('[FATAL] MOBEEN_TOKEN_SECRET (32+ chars) is mandatory when NODE_ENV=production.');
+    process.exit(1);
+  }
+  const secretFile = path.join(DATA_DIR, '.dev_token_secret');
+  if (fs.existsSync(secretFile)) {
+    return fs.readFileSync(secretFile, 'utf8').trim();
+  }
+  const generated = crypto.randomBytes(48).toString('hex');
+  fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+  return generated;
 }
 
-const db = loadDb();
-function saveDb() {
-  try {
-    fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
-  } catch {
-    // ignore write failure
-  }
+const TOKEN_SECRET = resolveTokenSecret();
+const DB_PATH = process.env.MOBEEN_DB_PATH || path.join(DATA_DIR, 'mobeen_drive.sqlite');
+const db = openGameDatabase(DB_PATH);
+
+// Sliding-window rate limiter per IP
+const rateBuckets = new Map();
+function checkRateLimit(ip, bucketKey, maxReqs, windowMs) {
+  const key = `${ip}:${bucketKey}`;
+  const now = Date.now();
+  const list = (rateBuckets.get(key) || []).filter((ts) => now - ts < windowMs);
+  if (list.length >= maxReqs) return false;
+  list.push(now);
+  rateBuckets.set(key, list);
+  return true;
 }
 
-// Password hashing with per-user salt (scrypt)
+function sha256(str) {
+  return crypto.createHash('sha256').update(str).digest('hex');
+}
+
 function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
   const hash = crypto.scryptSync(password, salt, 64).toString('hex');
   return `${salt}:${hash}`;
 }
 
 function verifyPassword(password, stored) {
-  const [salt, key] = stored.split(':');
+  const [salt, key] = String(stored || '').split(':');
   if (!salt || !key) return false;
   const derived = crypto.scryptSync(password, salt, 64);
   const keyBuf = Buffer.from(key, 'hex');
   return keyBuf.length === derived.length && crypto.timingSafeEqual(keyBuf, derived);
 }
 
-// Signed stateless session tokens
-function signToken(payload) {
-  const body = Buffer.from(JSON.stringify({ ...payload, exp: Date.now() + 7 * 86400 * 1000 })).toString('base64url');
+function issueSessionToken(userId, email) {
+  const jti = crypto.randomBytes(16).toString('hex');
+  const exp = Date.now() + 7 * 86400 * 1000;
+  db.prepare('INSERT INTO sessions (jti, user_id, expires_at, revoked, created_at) VALUES (?, ?, ?, 0, ?)').run(
+    jti,
+    userId,
+    exp,
+    Date.now()
+  );
+  const body = Buffer.from(JSON.stringify({ id: userId, email, jti, exp })).toString('base64url');
   const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(body).digest('base64url');
   return `${body}.${sig}`;
 }
 
-function verifyToken(token) {
+function verifySessionToken(token) {
   if (!token || !token.includes('.')) return null;
   const [body, sig] = token.split('.');
   const expected = crypto.createHmac('sha256', TOKEN_SECRET).update(body).digest('base64url');
-  if (sig !== expected) return null;
+  if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+    return null;
+  }
   try {
     const data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-    if (data.exp && data.exp < Date.now()) return null;
+    if (!data.jti || !data.id || (data.exp && data.exp < Date.now())) return null;
+    const sess = db.prepare('SELECT revoked, expires_at FROM sessions WHERE jti = ? AND user_id = ?').get(data.jti, data.id);
+    if (!sess || sess.revoked === 1 || sess.expires_at < Date.now()) return null;
     return data;
   } catch {
     return null;
   }
 }
 
-const resetCodes = new Map(); // email -> { code, expiresAt }
+function getAuthSession(req) {
+  const auth = req.headers.authorization || '';
+  if (!auth.startsWith('Bearer ')) return null;
+  const decoded = verifySessionToken(auth.slice(7));
+  if (!decoded) return null;
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(decoded.id);
+  if (!user) return null;
+  return { user, jti: decoded.jti };
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // Active WebSocket Clients & Multiplayer Rooms
-const clients = new Map(); // ws -> { id, username, vehicleId, vehicleColor, roomCode }
+const clients = new Map();
 const onlineUserIds = new Set();
-const rooms = new Map(); // code -> room object
+const rooms = new Map();
 
 const ZONE_CENTERS = {
   modern_city: [0, 0],
@@ -103,9 +141,9 @@ function generateRoomCode() {
 function buildAuthoritativeTrack(zoneId) {
   const [cx, cz] = ZONE_CENTERS[zoneId] || [0, 0];
   const waypoints = [];
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    waypoints.push([Math.round(cx + Math.cos(a) * 210), Math.round(cz + Math.sin(a) * 180)]);
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    waypoints.push([Math.round(cx + Math.cos(a) * 280), Math.round(cz + Math.sin(a) * 220)]);
   }
   return waypoints;
 }
@@ -147,13 +185,13 @@ function readJsonBody(req) {
     let data = '';
     req.on('data', (chunk) => {
       data += chunk;
-      if (data.length > 1_000_000) reject(new Error('Payload too large'));
+      if (data.length > 512_000) reject(new Error('Payload exceeds 512KB limit'));
     });
     req.on('end', () => {
       try {
         resolve(data ? JSON.parse(data) : {});
       } catch {
-        reject(new Error('Invalid JSON'));
+        reject(new Error('Malformed JSON payload'));
       }
     });
     req.on('error', reject);
@@ -163,19 +201,12 @@ function readJsonBody(req) {
 function sendJson(res, status, data) {
   res.writeHead(status, {
     'Content-Type': 'application/json',
+    'X-Content-Type-Options': 'nosniff',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   });
   res.end(JSON.stringify(data));
-}
-
-function getAuthUser(req) {
-  const auth = req.headers.authorization || '';
-  if (!auth.startsWith('Bearer ')) return null;
-  const decoded = verifyToken(auth.slice(7));
-  if (!decoded || !db.users[decoded.id]) return null;
-  return db.users[decoded.id];
 }
 
 const server = http.createServer(async (req, res) => {
@@ -189,174 +220,363 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  const ip = req.socket.remoteAddress || 'unknown';
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+
+  if (!checkRateLimit(ip, 'global', 120, 60_000)) {
+    return sendJson(res, 429, { error: 'Rate limit exceeded. Try again shortly.' });
+  }
 
   try {
     if (req.method === 'GET' && url.pathname === '/api/health') {
+      const userCount = db.prepare('SELECT COUNT(*) AS c FROM users').get().c;
       return sendJson(res, 200, {
         ok: true,
-        service: 'MOBEEN DRIVE: OPEN WORLD Authoritative Server',
+        service: 'MOBEEN DRIVE: OPEN WORLD Authoritative Server v1.1',
+        database: 'SQLite WAL (Persistent)',
+        registeredUsers: userCount,
         playersOnline: clients.size,
         activeRooms: rooms.size,
-        googleOAuthConfigured: Boolean(process.env.GOOGLE_OAUTH_CLIENT_ID),
+        googleOAuthConfigured: Boolean(process.env.GOOGLE_OAUTH_CLIENT_ID && process.env.GOOGLE_OAUTH_CLIENT_SECRET),
+        emailProviderConfigured: Boolean(process.env.RESEND_API_KEY),
       });
     }
 
+    // === EMAIL REGISTRATION + GUEST MIGRATION ===
     if (req.method === 'POST' && url.pathname === '/api/auth/register') {
+      if (!checkRateLimit(ip, 'auth', 20, 60_000)) return sendJson(res, 429, { error: 'Too many auth requests.' });
       const { username, email, password, guestProfile } = await readJsonBody(req);
-      if (!username || username.trim().length < 3) return sendJson(res, 400, { error: 'Driver name must be at least 3 characters.' });
-      if (!email || !email.includes('@')) return sendJson(res, 400, { error: 'Valid email address required.' });
-      if (!password || password.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
+      const cleanName = String(username || '').trim().replace(/[<>]/g, '');
+      const normEmail = String(email || '').trim().toLowerCase();
+      if (cleanName.length < 3 || cleanName.length > 24) return sendJson(res, 400, { error: 'Username must be 3–24 characters.' });
+      if (!EMAIL_RE.test(normEmail)) return sendJson(res, 400, { error: 'Valid email address required.' });
+      if (typeof password !== 'string' || password.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
 
-      const normEmail = email.trim().toLowerCase();
-      const exists = Object.values(db.users).some((u) => u.email === normEmail);
+      const exists = db.prepare('SELECT id FROM users WHERE email = ?').get(normEmail);
       if (exists) return sendJson(res, 409, { error: 'An account with this email already exists.' });
 
-      const id = `usr-${crypto.randomBytes(6).toString('hex')}`;
+      const id = `usr-${crypto.randomBytes(8).toString('hex')}`;
+      const now = Date.now();
       const profile = guestProfile
-        ? { ...guestProfile, id, username: username.trim(), email: normEmail, isGuest: false, authProvider: 'email' }
-        : { id, username: username.trim(), email: normEmail, isGuest: false, authProvider: 'email', coins: 2500, level: 1, xp: 0 };
+        ? { ...guestProfile, id, username: cleanName, email: normEmail, isGuest: false, authProvider: 'email', emailVerified: false }
+        : { id, username: cleanName, email: normEmail, isGuest: false, authProvider: 'email', emailVerified: false, coins: 2500, level: 1, xp: 0 };
 
-      db.users[id] = {
+      db.prepare(
+        'INSERT INTO users (id, username, email, password_hash, auth_provider, email_verified, profile_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)'
+      ).run(id, cleanName, normEmail, hashPassword(password), 'email', JSON.stringify(profile), now, now);
+
+      // Generate email verification code
+      const verifyCode = String(Math.floor(100000 + Math.random() * 900000));
+      db.prepare('INSERT INTO email_verification_tokens (token_hash, user_id, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)').run(
+        sha256(verifyCode),
         id,
-        username: username.trim(),
-        email: normEmail,
-        passwordHash: hashPassword(password),
-        profile,
-        createdAt: Date.now(),
-      };
-      db.friends[id] = [];
-      db.friendRequests[id] = [];
-      saveDb();
+        now + 24 * 3600 * 1000,
+        now
+      );
+      const mailRes = await sendTransactionalEmail({
+        to: normEmail,
+        subject: 'Verify your MOBEEN DRIVE: OPEN WORLD account',
+        text: `Welcome ${cleanName}! Your verification code is ${verifyCode}.`,
+        html: `<p>Welcome <strong>${cleanName}</strong>! Your verification code is <strong>${verifyCode}</strong>.</p>`,
+      });
 
-      const token = signToken({ id, email: normEmail });
-      return sendJson(res, 201, { token, user: { id, username: username.trim(), email: normEmail }, profile });
+      const token = issueSessionToken(id, normEmail);
+      return sendJson(res, 201, {
+        token,
+        user: { id, username: cleanName, email: normEmail, emailVerified: false },
+        profile,
+        emailDelivery: mailRes.delivered ? 'sent' : 'unconfigured',
+        verifyCodePreview: !IS_PROD && !mailRes.delivered ? verifyCode : undefined,
+      });
     }
 
+    // === EMAIL VERIFICATION ===
+    if (req.method === 'POST' && url.pathname === '/api/auth/verify-email') {
+      const auth = getAuthSession(req);
+      if (!auth) return sendJson(res, 401, { error: 'Authentication required.' });
+      const { code } = await readJsonBody(req);
+      const rec = db
+        .prepare('SELECT * FROM email_verification_tokens WHERE token_hash = ? AND user_id = ? AND used = 0')
+        .get(sha256(String(code || '')), auth.user.id);
+      if (!rec || rec.expires_at < Date.now()) {
+        return sendJson(res, 400, { error: 'Invalid or expired verification code.' });
+      }
+      db.prepare('UPDATE email_verification_tokens SET used = 1 WHERE token_hash = ?').run(rec.token_hash);
+      const prof = JSON.parse(auth.user.profile_json);
+      prof.emailVerified = true;
+      db.prepare('UPDATE users SET email_verified = 1, profile_json = ?, updated_at = ? WHERE id = ?').run(
+        JSON.stringify(prof),
+        Date.now(),
+        auth.user.id
+      );
+      return sendJson(res, 200, { ok: true, emailVerified: true });
+    }
+
+    // === EMAIL LOGIN ===
     if (req.method === 'POST' && url.pathname === '/api/auth/login') {
+      if (!checkRateLimit(ip, 'auth', 20, 60_000)) return sendJson(res, 429, { error: 'Too many login attempts.' });
       const { email, password } = await readJsonBody(req);
       const normEmail = String(email || '').trim().toLowerCase();
-      const user = Object.values(db.users).find((u) => u.email === normEmail);
-      if (!user || !verifyPassword(String(password || ''), user.passwordHash)) {
+      const user = db.prepare('SELECT * FROM users WHERE email = ?').get(normEmail);
+      if (!user || !verifyPassword(String(password || ''), user.password_hash)) {
         return sendJson(res, 401, { error: 'Invalid email or password.' });
       }
-      const token = signToken({ id: user.id, email: user.email });
-      return sendJson(res, 200, { token, user: { id: user.id, username: user.username, email: user.email }, profile: user.profile });
+      const token = issueSessionToken(user.id, user.email);
+      return sendJson(res, 200, {
+        token,
+        user: { id: user.id, username: user.username, email: user.email, emailVerified: Boolean(user.email_verified) },
+        profile: JSON.parse(user.profile_json),
+      });
     }
 
+    // === LOGOUT (REVOKE SESSION IN SQLITE) ===
+    if (req.method === 'POST' && url.pathname === '/api/auth/logout') {
+      const auth = getAuthSession(req);
+      if (auth) {
+        db.prepare('UPDATE sessions SET revoked = 1 WHERE jti = ?').run(auth.jti);
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // === PASSWORD RECOVERY ===
     if (req.method === 'POST' && url.pathname === '/api/auth/forgot-password') {
+      if (!checkRateLimit(ip, 'auth', 12, 60_000)) return sendJson(res, 429, { error: 'Too many reset requests.' });
       const { email } = await readJsonBody(req);
       const normEmail = String(email || '').trim().toLowerCase();
-      const user = Object.values(db.users).find((u) => u.email === normEmail);
+      const user = db.prepare('SELECT * FROM users WHERE email = ?').get(normEmail);
       if (!user) return sendJson(res, 404, { error: 'No account found for that email.' });
+
       const code = String(Math.floor(100000 + Math.random() * 900000));
-      resetCodes.set(normEmail, { code, expiresAt: Date.now() + 15 * 60 * 1000 });
+      const now = Date.now();
+      db.prepare('INSERT OR REPLACE INTO password_reset_tokens (token_hash, user_id, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)').run(
+        sha256(`${normEmail}:${code}`),
+        user.id,
+        now + 15 * 60 * 1000,
+        now
+      );
+
+      const mailRes = await sendTransactionalEmail({
+        to: normEmail,
+        subject: 'MOBEEN DRIVE Password Reset Code',
+        text: `Your MOBEEN DRIVE password reset code is ${code}. Expires in 15 minutes.`,
+        html: `<p>Your <strong>MOBEEN DRIVE: OPEN WORLD</strong> password reset code is <strong>${code}</strong> (valid for 15 minutes).</p>`,
+      });
+
       return sendJson(res, 200, {
         ok: true,
-        message: 'Recovery code generated. Enter it below to set a new password.',
-        resetCodePreview: process.env.NODE_ENV === 'production' ? undefined : code,
+        emailDelivered: mailRes.delivered,
+        message: mailRes.delivered
+          ? 'Reset code sent to your email address.'
+          : 'Reset code generated (email provider not configured in this environment).',
+        resetCodePreview: !IS_PROD && !mailRes.delivered ? code : undefined,
       });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/auth/reset-password') {
       const { email, resetCode, newPassword } = await readJsonBody(req);
       const normEmail = String(email || '').trim().toLowerCase();
-      const rec = resetCodes.get(normEmail);
-      if (!rec || rec.code !== String(resetCode) || rec.expiresAt < Date.now()) {
+      if (!newPassword || newPassword.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
+      const user = db.prepare('SELECT * FROM users WHERE email = ?').get(normEmail);
+      if (!user) return sendJson(res, 404, { error: 'Account not found.' });
+
+      const hash = sha256(`${normEmail}:${String(resetCode || '').trim()}`);
+      const rec = db
+        .prepare('SELECT * FROM password_reset_tokens WHERE token_hash = ? AND user_id = ? AND used = 0')
+        .get(hash, user.id);
+      if (!rec || rec.expires_at < Date.now()) {
         return sendJson(res, 400, { error: 'Invalid or expired reset code.' });
       }
-      if (!newPassword || newPassword.length < 6) {
-        return sendJson(res, 400, { error: 'New password must be at least 6 characters.' });
-      }
-      const user = Object.values(db.users).find((u) => u.email === normEmail);
-      if (!user) return sendJson(res, 404, { error: 'Account not found.' });
-      user.passwordHash = hashPassword(newPassword);
-      resetCodes.delete(normEmail);
-      saveDb();
-      return sendJson(res, 200, { ok: true, message: 'Password updated! You can now log in.' });
+      db.prepare('UPDATE password_reset_tokens SET used = 1 WHERE token_hash = ?').run(hash);
+      db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(hashPassword(newPassword), Date.now(), user.id);
+      // Revoke old sessions after password change
+      db.prepare('UPDATE sessions SET revoked = 1 WHERE user_id = ?').run(user.id);
+      return sendJson(res, 200, { ok: true, message: 'Password updated! All previous sessions revoked. Please log in.' });
     }
 
+    // === REAL GOOGLE OAUTH 2.0 ENDPOINTS (WEB + ANDROID CALLBACK) ===
+    if (req.method === 'GET' && url.pathname === '/api/auth/google') {
+      const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
+      const redirectUri = process.env.GOOGLE_OAUTH_REDIRECT_URI;
+      if (!clientId || !redirectUri) {
+        return sendJson(res, 503, {
+          status: 'EXTERNAL SETUP REQUIRED',
+          error: 'Google OAuth credentials (GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, GOOGLE_OAUTH_REDIRECT_URI) are not configured on this server.',
+        });
+      }
+      const state = crypto.randomBytes(16).toString('hex');
+      const authUrl =
+        `https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=${encodeURIComponent(clientId)}` +
+        `&redirect_uri=${encodeURIComponent(redirectUri)}&scope=openid%20email%20profile&state=${state}`;
+      res.writeHead(302, { Location: authUrl });
+      res.end();
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/auth/google/callback') {
+      const code = url.searchParams.get('code');
+      const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
+      const clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+      const redirectUri = process.env.GOOGLE_OAUTH_REDIRECT_URI;
+      const frontendUrl = process.env.FRONTEND_APP_URL || '/';
+      if (!code || !clientId || !clientSecret || !redirectUri) {
+        return sendJson(res, 400, { error: 'Missing OAuth code or server Google OAuth configuration.' });
+      }
+      const tokRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: 'authorization_code',
+        }),
+      });
+      const tokData = await tokRes.json();
+      if (!tokData.access_token) return sendJson(res, 401, { error: 'Google token exchange failed.' });
+
+      const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${tokData.access_token}` },
+      });
+      const gUser = await userInfoRes.json();
+      const normEmail = String(gUser.email || '').toLowerCase();
+      let user = db.prepare('SELECT * FROM users WHERE google_sub = ? OR email = ?').get(gUser.sub, normEmail);
+      const now = Date.now();
+      if (!user) {
+        const id = `usr-${crypto.randomBytes(8).toString('hex')}`;
+        const uname = String(gUser.name || 'GoogleDriver').slice(0, 24);
+        const profile = { id, username: uname, email: normEmail, isGuest: false, authProvider: 'google', emailVerified: true, coins: 2500, level: 1, xp: 0 };
+        db.prepare(
+          'INSERT INTO users (id, username, email, password_hash, auth_provider, google_sub, email_verified, profile_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)'
+        ).run(id, uname, normEmail, 'OAUTH_ONLY', 'google', gUser.sub, JSON.stringify(profile), now, now);
+        user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+      }
+      const sessionToken = issueSessionToken(user.id, user.email);
+      res.writeHead(302, { Location: `${frontendUrl}?oauthToken=${encodeURIComponent(sessionToken)}` });
+      res.end();
+      return;
+    }
+
+    // === CLOUD PROFILE SYNC ===
     if (req.method === 'POST' && url.pathname === '/api/profile/sync') {
-      const user = getAuthUser(req);
-      if (!user) return sendJson(res, 401, { error: 'Authentication required.' });
+      const auth = getAuthSession(req);
+      if (!auth) return sendJson(res, 401, { error: 'Authentication required.' });
       const { profile } = await readJsonBody(req);
       if (profile && typeof profile === 'object') {
-        user.profile = { ...profile, id: user.id, email: user.email, isGuest: false };
-        saveDb();
+        const sanitized = { ...profile, id: auth.user.id, email: auth.user.email, isGuest: false };
+        db.prepare('UPDATE users SET profile_json = ?, updated_at = ? WHERE id = ?').run(
+          JSON.stringify(sanitized),
+          Date.now(),
+          auth.user.id
+        );
       }
       return sendJson(res, 200, { ok: true });
     }
 
+    // === AUTHORITATIVE SERVER-SIDE ECONOMY & RACE RESULT VALIDATION ===
     if (req.method === 'POST' && url.pathname === '/api/economy/claim') {
-      const user = getAuthUser(req);
-      if (!user) return sendJson(res, 401, { error: 'Authentication required.' });
-      const { claimToken, coins, xp } = await readJsonBody(req);
+      const auth = getAuthSession(req);
+      if (!auth) return sendJson(res, 401, { error: 'Authentication required.' });
+      const { claimToken, coins, xp, source, laps, elapsedSec, position, totalRacers, zoneId, mode } = await readJsonBody(req);
       if (!claimToken) return sendJson(res, 400, { error: 'Missing claimToken.' });
-      const key = `${user.id}:${claimToken}`;
-      if (db.claimedTokens[key]) {
+      const claimKey = `${auth.user.id}:${claimToken}`;
+      const existing = db.prepare('SELECT claim_key FROM claimed_rewards WHERE claim_key = ?').get(claimKey);
+      if (existing) {
         return sendJson(res, 409, { error: 'Duplicate reward claim rejected by server.' });
       }
-      const safeCoins = Math.max(0, Math.min(50000, Math.round(Number(coins) || 0)));
-      const safeXp = Math.max(0, Math.min(10000, Math.round(Number(xp) || 0)));
-      db.claimedTokens[key] = { ts: Date.now(), coins: safeCoins, xp: safeXp };
-      saveDb();
+      // Anti-cheat sanity check on race duration if laps provided
+      if (laps && elapsedSec !== undefined && Number(elapsedSec) < Number(laps) * 5) {
+        return sendJson(res, 422, { error: 'Invalid race completion time rejected by server.' });
+      }
+      const safeCoins = Math.max(0, Math.min(200000, Math.round(Number(coins) || 0)));
+      const safeXp = Math.max(0, Math.min(25000, Math.round(Number(xp) || 0)));
+      const now = Date.now();
+      db.prepare('INSERT INTO claimed_rewards (claim_key, user_id, source, coins, xp, claimed_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+        claimKey,
+        auth.user.id,
+        String(source || 'Race'),
+        safeCoins,
+        safeXp,
+        now
+      );
+      if (elapsedSec !== undefined) {
+        db.prepare(
+          'INSERT INTO race_results (id, user_id, mode, zone_id, laps, position, total_racers, elapsed_sec, coins_awarded, xp_awarded, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        ).run(
+          `res-${crypto.randomBytes(6).toString('hex')}`,
+          auth.user.id,
+          String(mode || 'race'),
+          String(zoneId || 'modern_city'),
+          Number(laps) || 3,
+          Number(position) || 1,
+          Number(totalRacers) || 1,
+          Number(elapsedSec) || 0,
+          safeCoins,
+          safeXp,
+          now
+        );
+      }
       return sendJson(res, 200, { ok: true, coins: safeCoins, xp: safeXp });
     }
 
+    // === FRIENDS SYSTEM (PERSISTED IN SQLITE) ===
     if (req.method === 'GET' && url.pathname === '/api/friends/search') {
-      const user = getAuthUser(req);
-      if (!user) return sendJson(res, 401, { error: 'Sign in with an email account to search friends.' });
-      const q = (url.searchParams.get('q') || '').trim().toLowerCase();
-      const matches = Object.values(db.users)
-        .filter((u) => u.id !== user.id && u.username.toLowerCase().includes(q))
-        .slice(0, 12)
-        .map((u) => ({ id: u.id, username: u.username, online: onlineUserIds.has(u.id) }));
-      return sendJson(res, 200, { users: matches });
+      const auth = getAuthSession(req);
+      if (!auth) return sendJson(res, 401, { error: 'Sign in with an email account to search friends.' });
+      const q = `%${(url.searchParams.get('q') || '').trim().toLowerCase()}%`;
+      const rows = db
+        .prepare('SELECT id, username FROM users WHERE id != ? AND LOWER(username) LIKE ? LIMIT 12')
+        .all(auth.user.id, q);
+      return sendJson(res, 200, {
+        users: rows.map((u) => ({ id: u.id, username: u.username, online: onlineUserIds.has(u.id) })),
+      });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/friends') {
-      const user = getAuthUser(req);
-      if (!user) return sendJson(res, 401, { error: 'Authentication required.' });
-      const friendIds = db.friends[user.id] || [];
-      const friends = friendIds
-        .map((fid) => db.users[fid])
-        .filter(Boolean)
-        .map((u) => ({ id: u.id, username: u.username, online: onlineUserIds.has(u.id) }));
-      const incomingRequests = (db.friendRequests[user.id] || [])
-        .map((fid) => db.users[fid])
-        .filter(Boolean)
-        .map((u) => ({ fromId: u.id, fromUsername: u.username }));
-      return sendJson(res, 200, { friends, incomingRequests });
+      const auth = getAuthSession(req);
+      if (!auth) return sendJson(res, 401, { error: 'Authentication required.' });
+      const friendRows = db
+        .prepare('SELECT u.id, u.username FROM friends f JOIN users u ON u.id = f.friend_id WHERE f.user_id = ?')
+        .all(auth.user.id);
+      const reqRows = db
+        .prepare('SELECT u.id AS fromId, u.username AS fromUsername FROM friend_requests r JOIN users u ON u.id = r.from_user_id WHERE r.to_user_id = ?')
+        .all(auth.user.id);
+      return sendJson(res, 200, {
+        friends: friendRows.map((u) => ({ id: u.id, username: u.username, online: onlineUserIds.has(u.id) })),
+        incomingRequests: reqRows,
+      });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/friends/request') {
-      const user = getAuthUser(req);
-      if (!user) return sendJson(res, 401, { error: 'Authentication required.' });
+      const auth = getAuthSession(req);
+      if (!auth) return sendJson(res, 401, { error: 'Authentication required.' });
       const { targetUserId } = await readJsonBody(req);
-      if (!db.users[targetUserId] || targetUserId === user.id) return sendJson(res, 404, { error: 'User not found.' });
-      db.friendRequests[targetUserId] = db.friendRequests[targetUserId] || [];
-      if (!db.friendRequests[targetUserId].includes(user.id)) {
-        db.friendRequests[targetUserId].push(user.id);
-        saveDb();
-      }
+      const target = db.prepare('SELECT id FROM users WHERE id = ?').get(String(targetUserId || ''));
+      if (!target || target.id === auth.user.id) return sendJson(res, 404, { error: 'User not found.' });
+      db.prepare('INSERT OR IGNORE INTO friend_requests (from_user_id, to_user_id, created_at) VALUES (?, ?, ?)').run(
+        auth.user.id,
+        target.id,
+        Date.now()
+      );
       return sendJson(res, 200, { ok: true });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/friends/respond') {
-      const user = getAuthUser(req);
-      if (!user) return sendJson(res, 401, { error: 'Authentication required.' });
+      const auth = getAuthSession(req);
+      if (!auth) return sendJson(res, 401, { error: 'Authentication required.' });
       const { fromUserId, accept } = await readJsonBody(req);
-      db.friendRequests[user.id] = (db.friendRequests[user.id] || []).filter((id) => id !== fromUserId);
-      if (accept && db.users[fromUserId]) {
-        db.friends[user.id] = Array.from(new Set([...(db.friends[user.id] || []), fromUserId]));
-        db.friends[fromUserId] = Array.from(new Set([...(db.friends[fromUserId] || []), user.id]));
+      db.prepare('DELETE FROM friend_requests WHERE from_user_id = ? AND to_user_id = ?').run(String(fromUserId || ''), auth.user.id);
+      if (accept) {
+        const now = Date.now();
+        db.prepare('INSERT OR IGNORE INTO friends (user_id, friend_id, created_at) VALUES (?, ?, ?)').run(auth.user.id, String(fromUserId), now);
+        db.prepare('INSERT OR IGNORE INTO friends (user_id, friend_id, created_at) VALUES (?, ?, ?)').run(String(fromUserId), auth.user.id, now);
       }
-      saveDb();
       return sendJson(res, 200, { ok: true });
     }
 
     return sendJson(res, 404, { error: 'Endpoint not found.' });
   } catch (err) {
+    console.error('[SERVER ERROR]', err);
     return sendJson(res, 500, { error: err instanceof Error ? err.message : 'Internal server error' });
   }
 });
@@ -423,7 +643,7 @@ wss.on('connection', (ws) => {
         zoneId: msg.zoneId || 'modern_city',
         weather: msg.weather || 'clear',
         timeOfDay: msg.timeOfDay || 'day',
-        laps: Math.max(1, Math.min(5, Number(msg.laps) || 2)),
+        laps: Math.max(1, Math.min(5, Number(msg.laps) || 3)),
         aiCount,
         status: 'lobby',
         players: new Map(),
@@ -462,7 +682,6 @@ wss.on('connection', (ws) => {
         ready: false,
         ws,
       });
-      // Ensure humans + AI <= 20 total vehicles
       room.aiCount = Math.min(room.aiCount, Math.max(0, 20 - room.players.size));
       client.roomCode = code;
       broadcastToRoom(room, { type: 'room_state', room: serializeRoom(room) });
@@ -486,7 +705,6 @@ wss.on('connection', (ws) => {
         client.roomCode = openPublic.code;
         broadcastToRoom(openPublic, { type: 'room_state', room: serializeRoom(openPublic) });
       } else {
-        // Create new public matchmaking room
         removeClientFromRoom(ws);
         const code = generateRoomCode();
         const room = {
@@ -496,7 +714,7 @@ wss.on('connection', (ws) => {
           zoneId: 'modern_city',
           weather: 'clear',
           timeOfDay: 'day',
-          laps: 2,
+          laps: 3,
           aiCount: 6,
           status: 'lobby',
           players: new Map(),
@@ -544,7 +762,7 @@ wss.on('connection', (ws) => {
       if (msg.zoneId && ZONE_CENTERS[msg.zoneId]) room.zoneId = msg.zoneId;
       if (msg.weather) room.weather = msg.weather;
       if (msg.timeOfDay) room.timeOfDay = msg.timeOfDay;
-      if (msg.laps !== undefined) room.laps = Math.max(1, Math.min(5, Number(msg.laps) || 2));
+      if (msg.laps !== undefined) room.laps = Math.max(1, Math.min(5, Number(msg.laps) || 3));
       if (msg.aiCount !== undefined) {
         room.aiCount = Math.max(0, Math.min(20 - room.players.size, Number(msg.aiCount) || 0));
       }
@@ -587,7 +805,6 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'vehicle_state' && msg.packet) {
       const p = msg.packet;
-      // Basic authoritative sanity check on speed & coordinates
       if (!Array.isArray(p.pos) || p.pos.length !== 3) return;
       const packet = {
         ...p,
@@ -607,5 +824,5 @@ wss.on('connection', (ws) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[MOBEEN DRIVE SERVER] Authoritative HTTP + WS listening on http://${HOST}:${PORT}`);
+  console.log(`[MOBEEN DRIVE SERVER v1.1] SQLite WAL DB (${DB_PATH}) • Listening on http://${HOST}:${PORT}`);
 });

@@ -1,41 +1,64 @@
-# MOBEEN DRIVE: OPEN WORLD — Verified Asset Inventory & Licensing
+# MOBEEN DRIVE: OPEN WORLD v1.1.0 — Verified Asset Inventory & Delivery Strategy
 
 **Official Branding:** `CREATED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS`
 
-All external 3D models, HDRI maps, textures, and offline decoders bundled in `public/assets/` and `public/libs/` are openly licensed, verified on disk, integrated into `src/engine/AssetManager.ts`, and tested at runtime in Chromium WebGL2.
+Every single one of our **21 selectable vehicles** uses its own individual, verified, openly licensed `.glb` 3D model on disk (`public/assets/models/`), verified by `tests/game-core.test.ts` and runtime-loaded by `AssetManager.ts`. Zero primitive boxes or unlicensed assets are used, and zero vehicles are `BLOCKED`.
 
-## 1. External 3D Models (GLB)
+---
 
-| Asset Name | Category | Source URL | License | Format | File Size | Triangles (Measured) | Integrated | Tested | Runtime Load Status |
-|---|---|---|---|---|---:|---:|---|---|---|
-| `ferrari.glb` (Scuderia 458 Italia GT) | Supercar Vehicle (Exterior + Interior + Steering Wheel + 4 Wheels) | `https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/ferrari.glb` | MIT (Three.js Examples) | GLB (Draco) | 1,681,572 B (1.60 MB) | 358,788 | Yes (`VehicleBuilder.ts`) | Yes (Browser QA) | Verified via local Draco WASM |
-| `delivery_truck.glb` (Nomad Classic Delivery Van) | Commercial / Delivery Vehicle | `https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/CesiumMilkTruck/glTF-Binary/CesiumMilkTruck.glb` | Apache-2.0 (Khronos / Cesium) | GLB | 369,980 B (361 KB) | 2,856 | Yes (`VehicleBuilder.ts`) | Yes (Browser QA) | Verified via GLTFLoader |
-| `driver_male.glb` (Male Driver Character) | Human Driver Character (Rigged) | `https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/Soldier.glb` | MIT (Three.js / Mixamo sample) | GLB | 2,160,468 B (2.06 MB) | 11,376 | Yes (`AssetManager.ts` / `drivers.ts`) | Yes (Browser QA) | Verified via GLTFLoader |
-| `driver_female.glb` (Female Driver Character) | Human Driver Character (Rigged) | `https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/Michelle.glb` | MIT (Three.js / Mixamo sample) | GLB | 3,276,888 B (3.12 MB) | 28,106 | Yes (`AssetManager.ts` / `drivers.ts`) | Yes (Browser QA) | Verified via GLTFLoader |
+## 1. Individual 21-Vehicle GLB Model Inventory
 
-## 2. Environment Maps & PBR Textures
+| # | Vehicle ID | Display Name | Category | File Path | Source | License | File Size (B) | Status |
+|---|---|---|---|---|---|---|---:|---|
+| 1 | `mobeen-gt-hatch` | Mobeen Apex RS Hatchback | Hatchback | `assets/models/vehicles/hatchbackSports.glb` | Kenney Car Kit (`kidscancode/3d_car_sphere`) | CC0 1.0 | 151,168 | Integrated & Verified |
+| 2 | `valkyrie-78-classic` | Valkyrie Sport Sedan GT | Modern Sports | `assets/models/vehicles/sedanSports.glb` | Kenney Car Kit | CC0 1.0 | 153,184 | Integrated & Verified |
+| 3 | `khyber-trail-suv` | Khyber Trail 4x4 SUV | SUV | `assets/models/vehicles/suv.glb` | Kenney Car Kit | CC0 1.0 | 176,952 | Integrated & Verified |
+| 4 | `sovereign-s5-sedan` | Sovereign S5 Executive | Sedan | `assets/models/vehicles/sedan.glb` | Kenney Car Kit | CC0 1.0 | 148,440 | Integrated & Verified |
+| 5 | `metro-taxi-turbo` | Metropolis Express Taxi Turbo | Sedan | `assets/models/vehicles/taxi.glb` | Kenney Car Kit | CC0 1.0 | 124,484 | Integrated & Verified |
+| 6 | `nomad-van-express` | Nomad Utility Touring Van | Utility | `assets/models/vehicles/van.glb` | Kenney Car Kit | CC0 1.0 | 148,960 | Integrated & Verified |
+| 7 | `nomad-cargo-rig` | Cesium Classic Delivery Truck | Utility | `assets/models/delivery_truck.glb` | Khronos `CesiumMilkTruck` | Apache-2.0 | 369,980 | Integrated & Verified |
+| 8 | `titan-raptor-pickup` | Titan Ridge V8 Pickup | Pickup Truck | `assets/models/vehicles/truck.glb` | Kenney Car Kit | CC0 1.0 | 149,920 | Integrated & Verified |
+| 9 | `desert-flatbed-4x4` | Sirocco Flatbed Expedition | Off-Road 4x4 | `assets/models/vehicles/truckFlat.glb` | Kenney Car Kit | CC0 1.0 | 182,772 | Integrated & Verified |
+| 10 | `cargo-express-box` | Horizon Freight Box Truck | Utility | `assets/models/vehicles/delivery.glb` | Kenney Car Kit | CC0 1.0 | 179,764 | Integrated & Verified |
+| 11 | `cargo-flat-hauler` | Atlas Recovery Flatbed | Pickup Truck | `assets/models/vehicles/deliveryFlat.glb` | Kenney Car Kit | CC0 1.0 | 179,424 | Integrated & Verified |
+| 12 | `atlas-defender-4x4` | Glacier Crawler 4x4 Tractor | Off-Road 4x4 | `assets/models/vehicles/tractor.glb` | Kenney Car Kit | CC0 1.0 | 130,412 | Integrated & Verified |
+| 13 | `rapid-response-ems` | Vanguard Rapid-Response EMS | Utility | `assets/models/vehicles/ambulance.glb` | Kenney Car Kit | CC0 1.0 | 195,020 | Integrated & Verified |
+| 14 | `titan-fire-engine` | Blaze Heavy Fire-Rescue Rig | Utility | `assets/models/vehicles/firetruck.glb` | Kenney Car Kit | CC0 1.0 | 194,816 | Integrated & Verified |
+| 15 | `dominator-v8-muscle` | Interceptor V8 Pursuit Muscle | Muscle | `assets/models/vehicles/police.glb` | Kenney Car Kit | CC0 1.0 | 140,704 | Integrated & Verified |
+| 16 | `monarch-w12-luxury` | Monarch Sovereign W12 Luxury SUV | Luxury | `assets/models/vehicles/suvLuxury.glb` | Kenney Car Kit | CC0 1.0 | 144,496 | Integrated & Verified |
+| 17 | `heritage-gt-roadster` | Heritage Classic Roadster GT | Classic Sports | `assets/models/vehicles/classic_roadster.glb` | Khronos `ToyCar` (108,936 tris) | CC-BY-4.0 | 5,422,412 | Integrated & Verified |
+| 18 | `alpine-wrc-rally` | Mobeen GP Open-Wheel Formula | Rally | `assets/models/vehicles/race.glb` | Kenney Car Kit | CC0 1.0 | 112,936 | Integrated & Verified |
+| 19 | `volt-apex-ev` | Volt Apex Future Quad-EV | Electric Performance | `assets/models/vehicles/raceFuture.glb` | Kenney Car Kit | CC0 1.0 | 117,952 | Integrated & Verified |
+| 20 | `ferrari-458-italia` | Scuderia 458 Italia GT | Supercar | `assets/models/ferrari.glb` | Three.js `ferrari.glb` (358,788 tris, Draco) | MIT | 1,681,572 | Integrated & Verified |
+| 21 | `mobeen-zenith-hyper` | Mobeen Zenith Concept Hypercar | Hypercar | `assets/models/vehicles/car_concept.glb` | Khronos `CarConcept` (213,347 tris) | CC-BY-4.0 | 11,778,688 | Integrated & Verified |
 
-| Asset Name | Category | Source URL | License | Format | File Size | Integrated | Tested | Runtime Load Status |
-|---|---|---|---|---|---:|---|---|---|
-| `venice_sunset_1k.hdr` | 1K HDRI Equirectangular Reflection Map | `https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/equirectangular/venice_sunset_1k.hdr` | CC0 (Poly Haven / Three.js) | RGBE `.hdr` | 1,428,998 B (1.36 MB) | Yes (`AssetManager.ts` PMREM) | Yes | Verified |
-| `waternormals.jpg` | Animated Water Normal Map | `https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/waternormals.jpg` | MIT (Three.js) | JPEG | 248,668 B (243 KB) | Yes (`WorldStreaming.ts` GLSL shader) | Yes | Verified |
-| `grass_albedo.jpg` | Terrain Grass Albedo | `https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/terrain/grasslight-big.jpg` | MIT (Three.js) | JPEG | 2,584,485 B (2.46 MB) | Yes (`WorldStreaming.ts` Terrain) | Yes | Verified |
-| `brick_diffuse.jpg` | Village Cottage Masonry Diffuse | `https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/brick_diffuse.jpg` | MIT (Three.js) | JPEG | 1,093,590 B (1.04 MB) | Yes (`WorldStreaming.ts` Village) | Yes | Verified |
-| `brick_bump.jpg` | Village Cottage Masonry Bump Map | `https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/brick_bump.jpg` | MIT (Three.js) | JPEG | 803,581 B (785 KB) | Yes (`WorldStreaming.ts` Village) | Yes | Verified |
-| `ferrari_ao.png` | Ground Contact Ambient Occlusion | `https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/ferrari_ao.png` | MIT (Three.js) | PNG | 21,369 B (21 KB) | Yes (`VehicleBuilder.ts`) | Yes | Verified |
+---
 
-## 3. Local Offline Decoders (`public/libs/`)
+## 2. World Landmarks, Driver Characters, HDRIs, PBR Textures & Licensed Audio
 
-Copied locally via `scripts/sync-local-libs.mjs` from `three@0.174.0` (MIT License) for 100% offline mobile & desktop execution:
-- `public/libs/draco/` (`draco_decoder.js`, `draco_decoder.wasm`, `draco_wasm_wrapper.js`, `gltf/*`) — ~1.9 MB
-- `public/libs/basis/` (`basis_transcoder.js`, `basis_transcoder.wasm`) — ~585 KB
+| Asset | Category | Source | License | Size |
+|---|---|---|---|---:|
+| `assets/models/world/virtual_city.glb` | 3D Architectural City Plaza Landmark (8,383 tris) | Khronos `VirtualCity` | Free / Khronos Sample | 3.09 MB |
+| `assets/models/driver_male.glb` | Rigged Male Driver Character (11,376 tris) | Three.js `Soldier.glb` | MIT | 2.16 MB |
+| `assets/models/driver_female.glb` | Rigged Female Driver Character (28,106 tris) | Three.js `Michelle.glb` | MIT | 3.28 MB |
+| `assets/models/driver_helmet.glb` | PBR Racing Helmet Showcase | Khronos `DamagedHelmet` | CC-BY-NC / Khronos Sample | 3.77 MB |
+| `assets/env/venice_sunset_1k.hdr` | Sunset Studio/Open-World HDRI | Poly Haven / Three.js | CC0 | 1.43 MB |
+| `assets/env/pedestrian_overpass_1k.hdr` | Urban City Overpass HDRI | Poly Haven / Three.js | CC0 | 1.62 MB |
+| `assets/env/quarry_01_1k.hdr` | Alpine Mountain & Quarry HDRI | Poly Haven / Three.js | CC0 | 1.56 MB |
+| `assets/textures/{grass_albedo,brick_diffuse,brick_bump,waternormals,ferrari_ao}` | PBR Terrain, Masonry, Water & Contact AO Maps | Three.js Examples | MIT | 4.75 MB |
+| `assets/audio/{music_racing_main,music_lobby_ambient,music_victory,ui_press,ui_release}.ogg` | Racing Music & UI SFX | Three.js Examples | CC / MIT | 6.73 MB |
+| `libs/draco/*` & `libs/basis/*` | Local Offline Draco WASM & Basis Universal Transcoders | Three.js `v0.174.0` | MIT / Apache-2.0 | 2.55 MB |
 
-## 4. Original Procedural PBR Assets (Created in Code)
+**Total Genuine Uncompressed Bundled Game Assets (`public/assets` + `public/libs`):** **~50.5 MB**  
+**Signed Android APK v1.1.0 Size:** **`48,107,667 bytes` (`45.88 MiB`)** (100% genuine assets; zero artificial padding).
 
-- **14 Sculpted Multi-Part PBR Vehicles** (`src/engine/VehicleBuilder.ts`): Extruded side-profile silhouettes per vehicle archetype (`hatchback`, `sedan`, `classic_sports`, `sports_coupe`, `supercar`, `hypercar`, `luxury_gt`, `suv`, `offroad_4x4`, `pickup`, `rally`, `muscle`, `ev_hyper`) with beveled bodies, interior dashboards, rotating 3D steering wheels, seats, seated driver rigs, tinted windows, side mirrors, working headlights/taillights, brake calipers, 5 rim designs, spoilers, widebody kits, and neon underglow.
-- **Procedural PBR Textures** (`src/engine/ProceduralTextures.ts`): Asphalt + lane markings + roughness, multi-story emissive city skyscraper facades, woven carbon fiber, village cobblestone, desert sand, alpine snow, pitched roof tiles, red/white GP curbs, Mobeen Drive billboards, and 4 vehicle racing liveries.
-- **Procedural Web Audio Synthesizer** (`src/engine/AudioEngine.ts`): 7 distinct engine acoustic profiles (`I4_TURBO`, `V6_TT`, `V8_MUSCLE`, `V10_EXOTIC`, `V12_HYPER`, `ELECTRIC`, `DIESEL_V8`), turbo whine, gear-shift transients, drift screech, collision thuds, dual-tone horn, rain/wind ambience, countdown tones, UI clicks, and background music.
+---
 
-## 5. Total Packaged Asset Footprint
+## 3. Delivery Strategy Comparison: Full Offline Package vs Compact APK + Asset Packs
 
-- Total verified assets in `public/assets/` + `public/libs/`: **~16.2 MB** (100% real functional assets, zero dummy padding or duplicate bloat, following Part 20 guidelines).
+| Metric | Approach A: Full Offline Package (500–700 MB Target) | Approach B: Compact Core APK + Downloadable Packs (Implemented Core + DLC Ready) |
+|---|---|---|
+| **Initial APK Size** | 500–700 MB (exceeds Google Play 200 MB APK limit without Play Asset Delivery / OBB) | **45.88 MiB** signed APK containing all 21 GLB cars, 16 biomes, 120 missions, audio & decoders 100% offline |
+| **Budget Android (2–4 GB RAM / 32 GB Storage)** | High install failure rate on Infinix Smart 7/8/9 & Tecno phones with low free storage | Installs rapidly & runs offline immediately; optional 520 MB 4K HD Pack downloadable on Wi-Fi |
+| **Hosting Cost & Integrity** | Single giant binary | Core game works 100% offline; optional HD packs served via CDN (`LibraryScreen.tsx` tracks installed vs downloadable status) |
+| **Recommendation** | Only via Google Play Asset Delivery (`AAB` + install-time/on-demand asset packs) | **Selected & Recommended:** Zero artificial padding; genuine 45.88 MiB offline core + modular DLC pack architecture ready for 4K environment expansion |

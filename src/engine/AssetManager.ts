@@ -21,11 +21,13 @@ export class AssetManager {
   private pmrem: THREE.PMREMGenerator;
 
   private gltfCache = new Map<string, GLTF>();
+  private inFlight = new Map<string, Promise<GLTF | null>>();
   private textureCache = new Map<string, THREE.Texture>();
   public envMap: THREE.Texture | null = null;
+  public envMaps = new Map<string, THREE.Texture>();
   public proceduralTextures: ProceduralTextureSet;
 
-  public runtimeLoadLog: Array<{ path: string; ok: boolean; bytes?: number; note?: string }> = [];
+  public runtimeLoadLog: Array<{ path: string; ok: boolean; note?: string }> = [];
 
   constructor(renderer: THREE.WebGLRenderer, anisotropy = 4) {
     this.dracoLoader = new DRACOLoader();
@@ -49,27 +51,23 @@ export class AssetManager {
   }
 
   /**
-   * Real asynchronous preload of HDRI environment, PBR textures, and primary GLB models.
-   * Reports genuine step-by-step initialization progress (never a fake timer).
+   * Real asynchronous preload of HDRIs, PBR textures, starter GLBs, flagship Ferrari GLB,
+   * city architectural GLB, and driver models. Heavy secondary GLBs load lazily on demand
+   * with full caching to keep startup fast on 2–4 GB Android phones.
    */
   public async preloadCoreAssets(onProgress?: (p: AssetLoadProgress) => void): Promise<void> {
     const tasks: Array<{ label: string; run: () => Promise<void> }> = [
       {
-        label: 'Compiling PBR Environment HDRI (PMREM)',
+        label: 'Compiling HDRI Reflections (Sunset / City / Alpine)',
         run: async () => {
-          try {
-            const hdr = await this.rgbeLoader.loadAsync('./assets/env/venice_sunset_1k.hdr');
-            const rt = this.pmrem.fromEquirectangular(hdr);
-            this.envMap = rt.texture;
-            hdr.dispose();
-            this.runtimeLoadLog.push({ path: 'assets/env/venice_sunset_1k.hdr', ok: true });
-          } catch (err) {
-            this.runtimeLoadLog.push({ path: 'assets/env/venice_sunset_1k.hdr', ok: false, note: String(err) });
-          }
+          await this.loadEnvMap('sunset', './assets/env/venice_sunset_1k.hdr');
+          this.envMap = this.envMaps.get('sunset') ?? null;
+          void this.loadEnvMap('city', './assets/env/pedestrian_overpass_1k.hdr');
+          void this.loadEnvMap('mountain', './assets/env/quarry_01_1k.hdr');
         },
       },
       {
-        label: 'Loading PBR Terrain & Water Normal Textures',
+        label: 'Loading PBR Terrain, Brick & Water Normal Maps',
         run: async () => {
           await Promise.all([
             this.loadTexture('./assets/textures/waternormals.jpg', false, 6, 6),
@@ -81,21 +79,31 @@ export class AssetManager {
         },
       },
       {
-        label: 'Decoding Flagship Supercar GLB (Draco WASM)',
-        run: async () => {
-          await this.loadGLB('./assets/models/ferrari.glb');
-        },
-      },
-      {
-        label: 'Loading Commercial Delivery Rig GLB',
-        run: async () => {
-          await this.loadGLB('./assets/models/delivery_truck.glb');
-        },
-      },
-      {
-        label: 'Loading Male & Female Driver Character GLBs',
+        label: 'Loading 3 Starter GLB Vehicles (Hatchback, Sport Sedan, SUV)',
         run: async () => {
           await Promise.all([
+            this.loadGLB('./assets/models/vehicles/hatchbackSports.glb'),
+            this.loadGLB('./assets/models/vehicles/sedanSports.glb'),
+            this.loadGLB('./assets/models/vehicles/suv.glb'),
+          ]);
+        },
+      },
+      {
+        label: 'Decoding Flagship Supercar & Utility GLBs (Draco WASM)',
+        run: async () => {
+          await Promise.all([
+            this.loadGLB('./assets/models/ferrari.glb'),
+            this.loadGLB('./assets/models/delivery_truck.glb'),
+            this.loadGLB('./assets/models/vehicles/police.glb'),
+            this.loadGLB('./assets/models/vehicles/race.glb'),
+          ]);
+        },
+      },
+      {
+        label: 'Loading City Landmark & Driver Character GLBs',
+        run: async () => {
+          await Promise.all([
+            this.loadGLB('./assets/models/world/virtual_city.glb'),
             this.loadGLB('./assets/models/driver_male.glb'),
             this.loadGLB('./assets/models/driver_female.glb'),
           ]);
@@ -105,34 +113,45 @@ export class AssetManager {
 
     const total = tasks.length;
     for (let i = 0; i < total; i++) {
-      const t = tasks[i];
-      onProgress?.({
-        loaded: i,
-        total,
-        percent: Math.round((i / total) * 100),
-        stage: t.label,
-      });
-      await t.run();
+      onProgress?.({ loaded: i, total, percent: Math.round((i / total) * 100), stage: tasks[i].label });
+      await tasks[i].run();
     }
-    onProgress?.({
-      loaded: total,
-      total,
-      percent: 100,
-      stage: 'Engine & 3D Assets Ready',
-    });
+    onProgress?.({ loaded: total, total, percent: 100, stage: 'Engine & 21-Vehicle GLB Pipeline Ready' });
   }
 
-  public async loadGLB(path: string): Promise<GLTF | null> {
-    if (this.gltfCache.has(path)) return this.gltfCache.get(path)!;
+  public async loadEnvMap(key: string, path: string): Promise<THREE.Texture | null> {
+    if (this.envMaps.has(key)) return this.envMaps.get(key)!;
     try {
-      const gltf = await this.gltfLoader.loadAsync(path);
-      this.gltfCache.set(path, gltf);
+      const hdr = await this.rgbeLoader.loadAsync(path);
+      const rt = this.pmrem.fromEquirectangular(hdr);
+      this.envMaps.set(key, rt.texture);
+      hdr.dispose();
       this.runtimeLoadLog.push({ path, ok: true });
-      return gltf;
+      return rt.texture;
     } catch (err) {
       this.runtimeLoadLog.push({ path, ok: false, note: String(err) });
       return null;
     }
+  }
+
+  public async loadGLB(path: string): Promise<GLTF | null> {
+    if (this.gltfCache.has(path)) return this.gltfCache.get(path)!;
+    if (this.inFlight.has(path)) return this.inFlight.get(path)!;
+    const promise = this.gltfLoader
+      .loadAsync(path)
+      .then((gltf) => {
+        this.gltfCache.set(path, gltf);
+        this.inFlight.delete(path);
+        this.runtimeLoadLog.push({ path, ok: true });
+        return gltf;
+      })
+      .catch((err) => {
+        this.inFlight.delete(path);
+        this.runtimeLoadLog.push({ path, ok: false, note: String(err) });
+        return null;
+      });
+    this.inFlight.set(path, promise);
+    return promise;
   }
 
   public getCachedGLB(path: string): GLTF | null {
@@ -164,7 +183,8 @@ export class AssetManager {
     this.proceduralTextures.dispose();
     this.textureCache.forEach((t) => t.dispose());
     this.textureCache.clear();
-    this.envMap?.dispose();
+    this.envMaps.forEach((e) => e.dispose());
+    this.envMaps.clear();
     this.pmrem.dispose();
     this.dracoLoader.dispose();
     this.ktx2Loader.dispose();

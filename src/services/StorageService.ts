@@ -15,16 +15,22 @@ export function createDefaultSettings(): GameSettings {
   const hw = detectHardwareCapabilities();
   return {
     graphics: hw.recommendedTier,
+    resolutionScale: hw.isMobile ? 0.85 : 1.0,
+    targetFps: hw.recommendedTier === 'LOW' ? 30 : 60,
     musicVolume: 0.42,
     engineVolume: 0.80,
     sfxVolume: 0.80,
     environmentVolume: 0.55,
-    controlScheme: hw.isMobile ? 'buttons' : 'buttons',
+    controlScheme: 'buttons',
+    controlLayout: hw.isMobile ? 'compact' : 'standard',
     transmission: 'auto',
     cameraMode: 'chase',
     unit: 'KMH',
     showMinimap: true,
     steeringSensitivity: 1.0,
+    cameraSensitivity: 1.0,
+    aiDifficultyMultiplier: 1.0,
+    language: 'en',
     introSeen: false,
   };
 }
@@ -45,16 +51,17 @@ export function createDefaultProfile(username = 'Guest Driver'): PlayerProfile {
     authProvider: 'guest',
     level: 1,
     xp: 0,
-    coins: 2500, // Balanced starter wallet
+    coins: 2500,
     selectedVehicleId: starterIds[0],
     selectedDriverId: 'sardar-mobeen',
     driverOutfit: 'pro_racing',
     driverHelmet: 'full_carbon',
-    ownedVehicleIds: starterIds, // Exactly 3 starter vehicles unlocked
+    ownedVehicleIds: starterIds,
     ownedStoreItems: [],
     customizations,
     upgrades,
     completedMissions: {},
+    championshipPoints: {},
     claimedRewardTokens: [],
     rewardHistory: [],
     raceHistory: [],
@@ -97,11 +104,19 @@ export function loadProfile(): PlayerProfile {
     const raw = localStorage.getItem(PROFILE_KEY);
     if (!raw) return def;
     const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
+    // Merge upgrades carefully so legacy v1.0 saves receive new 8-category upgrade keys seamlessly
+    const mergedUpgrades: Record<string, typeof DEFAULT_UPGRADES> = { ...def.upgrades };
+    if (parsed.upgrades) {
+      for (const [vid, upg] of Object.entries(parsed.upgrades)) {
+        mergedUpgrades[vid] = { ...DEFAULT_UPGRADES, ...upg };
+      }
+    }
     return {
       ...def,
       ...parsed,
       customizations: { ...def.customizations, ...(parsed.customizations ?? {}) },
-      upgrades: { ...def.upgrades, ...(parsed.upgrades ?? {}) },
+      upgrades: mergedUpgrades,
+      championshipPoints: { ...(parsed.championshipPoints ?? {}) },
       stats: { ...def.stats, ...(parsed.stats ?? {}) },
     };
   } catch {
@@ -114,6 +129,14 @@ export function saveProfile(profile: PlayerProfile): void {
     localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
   } catch {
     // Storage quota fallback
+  }
+}
+
+export function clearLocalAuthSession(): void {
+  try {
+    localStorage.removeItem('mobeen_auth_token');
+  } catch {
+    // ignore
   }
 }
 
@@ -131,8 +154,8 @@ export function applyValidatedReward(
   if (!claimToken || profile.claimedRewardTokens.includes(claimToken)) {
     return { profile, applied: false, reason: 'Duplicate reward claim blocked.' };
   }
-  const safeCoins = Math.max(0, Math.min(50000, Math.round(coins)));
-  const safeXp = Math.max(0, Math.min(10000, Math.round(xp)));
+  const safeCoins = Math.max(0, Math.min(200000, Math.round(coins)));
+  const safeXp = Math.max(0, Math.min(25000, Math.round(xp)));
 
   let newXp = profile.xp + safeXp;
   let newLevel = profile.level;
@@ -186,10 +209,7 @@ export function purchaseUpgrade(
     return { profile, ok: false, error: 'Purchase vehicle before upgrading.' };
   }
   const spec = getVehicleById(vehicleId);
-  if (key === 'turbo' && !spec.supports.turbo) {
-    return { profile, ok: false, error: 'Electric vehicles do not support turbochargers.' };
-  }
-  const curUpgrades = profile.upgrades[vehicleId] ?? { ...DEFAULT_UPGRADES };
+  const curUpgrades = { ...DEFAULT_UPGRADES, ...(profile.upgrades[vehicleId] ?? {}) };
   const curLevel = curUpgrades[key] ?? 0;
   if (curLevel >= 5) {
     return { profile, ok: false, error: 'Upgrade already at maximum level (5/5).' };

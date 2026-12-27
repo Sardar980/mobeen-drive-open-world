@@ -379,13 +379,12 @@ export const GarageScreen: React.FC<Props> = ({
           </div>
         )}
 
-        {/* TAB 3: 7-CATEGORY PERFORMANCE TUNING */}
+        {/* TAB 3: 8-CATEGORY PERFORMANCE TUNING */}
         {tab === 'tuning' && (
           <div className="garage-scroll">
             {UPGRADE_CATALOG.map((u) => {
               const lvl = upg[u.key] ?? 0;
               const isMax = lvl >= u.maxLevel;
-              const unsupported = u.key === 'turbo' && !spec.supports.turbo;
               const nextCost = isMax ? 0 : getUpgradeCost(u.key, lvl + 1, spec.price);
               return (
                 <div key={u.key} className="upgrade-card">
@@ -403,19 +402,17 @@ export const GarageScreen: React.FC<Props> = ({
                   </div>
                   <button
                     className="btn btn-sm btn-amber"
-                    disabled={!isOwned || isMax || unsupported || profile.coins < nextCost}
+                    disabled={!isOwned || isMax || profile.coins < nextCost}
                     onClick={() => {
                       const res = onPurchaseUpgrade(spec.id, u.key);
                       setFeedback(res.ok ? `${u.label} upgraded to Level ${lvl + 1}! Physics updated.` : res.error ?? 'Upgrade failed');
                     }}
                   >
-                    {unsupported
-                      ? 'NOT COMPATIBLE (EV)'
-                      : !isOwned
-                        ? 'BUY VEHICLE FIRST'
-                        : isMax
-                          ? 'MAXED OUT'
-                          : `UPGRADE LVL ${lvl + 1} • ${nextCost.toLocaleString()} C`}
+                    {!isOwned
+                      ? 'BUY VEHICLE FIRST'
+                      : isMax
+                        ? 'MAXED OUT'
+                        : `UPGRADE LVL ${lvl + 1} • ${nextCost.toLocaleString()} C`}
                   </button>
                 </div>
               );

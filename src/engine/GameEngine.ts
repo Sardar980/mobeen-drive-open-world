@@ -275,7 +275,8 @@ export class GameEngine {
   public applySettings(settings: GameSettings): void {
     this.settings = settings;
     this.graphics = GRAPHICS_CONFIGS[settings.graphics];
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.graphics.pixelRatioCap));
+    const dpr = Math.min(window.devicePixelRatio || 1, this.graphics.pixelRatioCap) * (settings.resolutionScale || 1.0);
+    this.renderer.setPixelRatio(Math.max(0.5, Math.min(2.2, dpr)));
     this.renderer.shadowMap.enabled = this.graphics.shadowsEnabled;
     this.camera.far = this.graphics.drawDistance;
     this.camera.updateProjectionMatrix();
@@ -285,24 +286,33 @@ export class GameEngine {
     this.cameraSystem.setMode(settings.cameraMode);
   }
 
+  private showroomRequestSeq = 0;
+
   public updateShowroomVehicle(vehicleId: string, customization: VehicleCustomization, driverId: string): void {
+    const reqId = ++this.showroomRequestSeq;
     const spec = getVehicleById(vehicleId);
     const driver = getDriverById(driverId);
     this.audio.setEngineType(spec.engineSound);
 
-    if (this.showroomRig) {
-      this.showroomTurntable.remove(this.showroomRig.root);
-      this.showroomRig.dispose();
+    const mountRig = () => {
+      if (reqId !== this.showroomRequestSeq) return;
+      if (this.showroomRig) {
+        this.showroomTurntable.remove(this.showroomRig.root);
+        this.showroomRig.dispose();
+      }
+      const rig = buildVehicleRig(spec, customization, this.assets, driver, true);
+      rig.root.position.set(0, spec.dimensions.groundClearance + 0.42, 0);
+      rig.setLightsState(true, false, false, false);
+      this.showroomTurntable.add(rig.root);
+      this.showroomRig = rig;
+    };
+
+    if (this.assets.getCachedGLB(spec.glbPath)) {
+      mountRig();
+    } else {
+      mountRig(); // Mount immediate preview while streaming GLB from local bundle
+      void this.assets.loadGLB(spec.glbPath).then(() => mountRig());
     }
-    const rig = buildVehicleRig(spec, customization, this.assets, driver, true);
-    rig.root.position.set(
-      0,
-      spec.modelType === 'procedural' ? spec.dimensions.wheelRadius + spec.dimensions.height * 0.20 + 0.23 : spec.dimensions.wheelRadius + 0.42,
-      0
-    );
-    rig.setLightsState(true, false, false, false);
-    this.showroomTurntable.add(rig.root);
-    this.showroomRig = rig;
   }
 
   public setShowroomInspectInterior(inspect: boolean): void {
@@ -332,9 +342,10 @@ export class GameEngine {
   }): void {
     const spec = getVehicleById(opts.profile.selectedVehicleId);
     const cust = opts.profile.customizations[spec.id] ?? getDefaultCustomization(spec);
-    const upgrades: VehicleUpgrades = opts.profile.upgrades[spec.id] ?? {
-      engine: 0, turbo: 0, transmission: 0, brakes: 0, suspension: 0, tires: 0, nitro: 0,
-    };
+    const upgrades: VehicleUpgrades = Object.assign(
+      { engine: 0, acceleration: 0, brakes: 0, handling: 0, suspension: 0, tires: 0, transmission: 0, nitro: 0 },
+      opts.profile.upgrades[spec.id] ?? {}
+    );
     const driver = getDriverById(opts.profile.selectedDriverId);
 
     this.activeProfileName = opts.profile.username;
@@ -342,7 +353,6 @@ export class GameEngine {
     this.activeVehicleColor = cust.color;
     this.distanceAccumKm = 0;
 
-    // Clear old driving entities
     if (this.playerRig) {
       this.worldScene.remove(this.playerRig.root);
       this.playerRig.dispose();
@@ -350,34 +360,41 @@ export class GameEngine {
     this.aiManager.clear();
     this.clearRemotePlayers();
 
-    // Configure weather & time
     this.weatherSystem.setWeather(opts.weather, opts.timeOfDay);
     this.audio.setEngineType(spec.engineSound);
 
     const zone = getZoneById(opts.zoneId);
     const [sx, sz, heading] = opts.startPos ?? opts.mission?.startPos ?? zone.spawnPoint;
 
-    // Build player 3D rig & cannon-es physics vehicle
     this.playerRig = buildVehicleRig(spec, cust, this.assets, driver, true);
     this.worldScene.add(this.playerRig.root);
-    this.physics = new VehiclePhysicsController(spec, upgrades, sx, sz, heading);
+    // Ensure lazy-loaded GLB swaps in cleanly if not preloaded
+    if (!this.assets.getCachedGLB(spec.glbPath)) {
+      void this.assets.loadGLB(spec.glbPath).then(() => {
+        if (this.mode !== 'driving' || !this.physics) return;
+        if (this.playerRig) {
+          this.worldScene.remove(this.playerRig.root);
+          this.playerRig.dispose();
+        }
+        this.playerRig = buildVehicleRig(spec, cust, this.assets, driver, true);
+        this.worldScene.add(this.playerRig.root);
+      });
+    }
 
-    // Pre-stream immediate chunks around spawn
+    this.physics = new VehiclePhysicsController(spec, upgrades, sx, sz, heading);
     this.worldStreaming.update(sx, sz, 0);
 
-    // Snap camera behind car
     const startPos3 = new THREE.Vector3(sx, sampleTerrainHeight(sx, sz) + 0.8, sz);
     const startQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, heading, 0));
     this.cameraSystem.snapToVehicle(this.camera, startPos3, startQuat);
 
-    // Configure Race / Mission / AI
     if (opts.mode === 'free_drive') {
       this.raceManager.startFreeDrive();
     } else {
       const waypoints = opts.waypoints ?? opts.mission?.waypoints ?? this.buildDefaultZoneLoop(opts.zoneId);
-      const laps = opts.laps ?? opts.mission?.laps ?? 2;
+      const laps = opts.laps ?? opts.mission?.laps ?? 3;
       const requestedAI = opts.aiCount ?? opts.mission?.aiCount ?? 6;
-      const diff = opts.mission?.aiDifficulty ?? 0.85;
+      const diff = (opts.mission?.aiDifficulty ?? 0.85) * (this.settings.aiDifficultyMultiplier || 1.0);
       this.aiManager.spawnRacers(
         requestedAI,
         waypoints,
@@ -389,7 +406,7 @@ export class GameEngine {
       );
       this.raceManager.startEvent(
         opts.mode,
-        opts.mission?.title ?? `${zone.name} Grand Race`,
+        opts.mission?.title ?? `${zone.name} Grand Race (${laps}L)`,
         waypoints,
         laps,
         1 + this.aiManager.racers.length,
@@ -404,9 +421,9 @@ export class GameEngine {
   private buildDefaultZoneLoop(zoneId: BiomeId): Array<[number, number]> {
     const z = getZoneById(zoneId);
     const pts: Array<[number, number]> = [];
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      pts.push([Math.round(z.center[0] + Math.cos(a) * 210), Math.round(z.center[1] + Math.sin(a) * 180)]);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      pts.push([Math.round(z.center[0] + Math.cos(a) * 280), Math.round(z.center[1] + Math.sin(a) * 220)]);
     }
     return pts;
   }
@@ -422,8 +439,13 @@ export class GameEngine {
 
   public resetVehicle(): void {
     if (!this.physics) return;
-    const p = this.physics.chassisBody.position;
-    this.physics.resetAt(p.x, p.z, 0);
+    const rec = this.raceManager.state.active ? this.raceManager.getRecoveryPose() : null;
+    if (rec) {
+      this.physics.resetAt(rec[0], rec[1], rec[2]);
+    } else {
+      const p = this.physics.chassisBody.position;
+      this.physics.resetAt(p.x, p.z, 0);
+    }
   }
 
   public setWeatherAndTime(weather: WeatherType, timeOfDay: TimeOfDay): void {
@@ -431,8 +453,7 @@ export class GameEngine {
   }
 
   public cycleCamera(): CameraMode {
-    const m = this.cameraSystem.cycleMode();
-    return m;
+    return this.cameraSystem.cycleMode();
   }
 
   public setTouchControls(patch: Partial<typeof this.touchInput>): void {
@@ -462,8 +483,7 @@ export class GameEngine {
       const spec = getVehicleById(pkt.vehicleId);
       const cust = getDefaultCustomization(spec);
       cust.color = pkt.color || cust.color;
-      // Use procedural mesh if heavy GLB to keep 6-player mobile FPS smooth
-      const safeSpec = spec.modelType === 'glb_ferrari' && this.graphics.tier === 'LOW' ? getVehicleById('huracan-v10-spyder') : spec;
+      const safeSpec = spec.modelType === 'glb_ferrari' && this.graphics.tier === 'LOW' ? getVehicleById('alpine-wrc-rally') : spec;
       const rig = buildVehicleRig(safeSpec, cust, this.assets, undefined, false);
       const badge = createPlayerNameSprite(pkt.username);
       rig.root.add(badge);
@@ -508,7 +528,6 @@ export class GameEngine {
     let handbrake = this.touchInput.handbrake;
     let nitro = this.touchInput.nitro;
 
-    // Keyboard controls
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) throttle = 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) brake = 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer += 1;
@@ -516,12 +535,10 @@ export class GameEngine {
     if (this.keys.has('Space')) handbrake = true;
     if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('KeyN')) nitro = true;
 
-    // Tilt steering (mobile accelerometer)
     if (this.settings.controlScheme === 'tilt' && Math.abs(this.tiltSteer) > 0.04) {
       steer += this.tiltSteer;
     }
 
-    // Gamepad API support
     if (typeof navigator !== 'undefined' && navigator.getGamepads) {
       const gp = navigator.getGamepads()[0];
       if (gp) {
@@ -552,6 +569,9 @@ export class GameEngine {
   private animate = (): void => {
     this.rafId = requestAnimationFrame(this.animate);
     const now = performance.now();
+    const minFrameMs = this.settings.targetFps ? 1000 / this.settings.targetFps : 16;
+    if (now - this.lastTime < minFrameMs * 0.85) return;
+
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
 
@@ -592,7 +612,6 @@ export class GameEngine {
       return;
     }
 
-    // === DRIVING MODE ===
     if (!this.physics || !this.playerRig) return;
 
     if (!this.paused) {
@@ -603,24 +622,16 @@ export class GameEngine {
 
       const snap = this.physics.step(dt, input, this.weatherSystem.weather, this.settings.transmission);
 
-      // Sync player 3D chassis & wheels from cannon-es physics
       const bp = this.physics.chassisBody.position;
       const bq = this.physics.chassisBody.quaternion;
       const carPos = new THREE.Vector3(bp.x, bp.y, bp.z);
       const carQuat = new THREE.Quaternion(bq.x, bq.y, bq.z, bq.w);
+      const carForward = new THREE.Vector3(0, 0, 1).applyQuaternion(carQuat);
 
       this.playerRig.chassisVisual.position.copy(carPos);
       this.playerRig.chassisVisual.quaternion.copy(carQuat);
 
-      if (this.playerRig.usesExternalWheelTransform && this.playerRig.wheels.length === 4) {
-        for (let i = 0; i < 4; i++) {
-          this.physics.vehicle.updateWheelTransform(i);
-          const wt = this.physics.vehicle.wheelInfos[i].worldTransform;
-          this.playerRig.wheels[i].position.set(wt.position.x, wt.position.y, wt.position.z);
-          this.playerRig.wheels[i].quaternion.set(wt.quaternion.x, wt.quaternion.y, wt.quaternion.z, wt.quaternion.w);
-        }
-      } else if (this.playerRig.wheels.length === 4) {
-        // GLB local wheel rotation + front wheel steering
+      if (this.playerRig.wheels.length === 4) {
         for (let i = 0; i < 4; i++) {
           this.playerRig.wheels[i].rotation.x += snap.wheelSpinDelta;
           if (i < 2) this.playerRig.wheels[i].rotation.y = snap.steeringAngle;
@@ -634,15 +645,11 @@ export class GameEngine {
       const nightFactor = this.weatherSystem.getNightFactor();
       const headlightsOn = nightFactor > 0.3 || this.weatherSystem.weather === 'fog' || this.weatherSystem.weather === 'storm';
       this.playerRig.setLightsState(headlightsOn, snap.braking, snap.reversing, snap.nitroActive);
+      this.playerRig.setDamageVisual(snap.damagePercent, dt);
 
-      // Audio feedback
-      if (snap.gear !== this.lastGear && snap.gear > 0) {
-        this.audio.playGearShift();
-      }
+      if (snap.gear !== this.lastGear && snap.gear > 0) this.audio.playGearShift();
       this.lastGear = snap.gear;
-      if (snap.lastImpactImpulse > 5) {
-        this.audio.playCollision(snap.lastImpactImpulse);
-      }
+      if (snap.lastImpactImpulse > 5) this.audio.playCollision(snap.lastImpactImpulse);
       this.audio.updateDrivingAudio(
         snap.rpm / snap.maxRpm,
         input.throttle,
@@ -652,7 +659,6 @@ export class GameEngine {
         true
       );
 
-      // Update world chunk streaming & environment lighting
       const activeChunks = this.worldStreaming.update(carPos.x, carPos.z, dt);
       this.weatherSystem.update(dt, carPos);
       this.worldStreaming.setNightAndWetness(
@@ -662,7 +668,6 @@ export class GameEngine {
         this.weatherSystem.sunDirection
       );
 
-      // Update AI opponents
       this.aiManager.update(
         dt,
         this.raceManager.state.active && this.raceManager.state.phase === 'racing',
@@ -671,20 +676,19 @@ export class GameEngine {
         headlightsOn
       );
 
-      // Interpolate remote online human players smoothly
       const remotePackets: RemoteVehiclePacket[] = [];
       for (const entry of this.remoteCars.values()) {
         entry.rig.root.position.lerp(entry.targetPos, Math.min(1, dt * 12));
         entry.rig.root.quaternion.slerp(entry.targetQuat, Math.min(1, dt * 12));
-        entry.rig.setLightsState(headlightsOn, entry.lastPacket.braking, false, entry.lastPacket.nitroActive);
+        entry.rig.setLightsState(headlightsOn, entry.lastPacket.braking, Boolean(entry.lastPacket.reversing), entry.lastPacket.nitroActive);
         for (const w of entry.rig.wheels) w.rotation.x += (entry.lastPacket.speedKmh / 3.6) * dt * 2.4;
         remotePackets.push(entry.lastPacket);
       }
 
-      // Update race & mission rules
       const raceStep = this.raceManager.update(
         dt,
         carPos,
+        carForward,
         snap,
         this.aiManager,
         remotePackets,
@@ -697,13 +701,10 @@ export class GameEngine {
         this.onRaceComplete?.({ ...this.raceManager.state });
       }
 
-      // Update 6-mode camera
       this.cameraSystem.update(this.camera, carPos, carQuat, snap.speedKmh, this.playerRig, dt);
 
-      // Accumulate distance driven
       this.distanceAccumKm += (Math.abs(snap.forwardSpeedMs) * dt) / 1000;
 
-      // Broadcast multiplayer state at ~20 Hz when online
       this.netBroadcastTimer += dt;
       if (this.onNetworkPacketOut && this.netBroadcastTimer >= 0.05) {
         this.netBroadcastTimer = 0;
@@ -719,6 +720,7 @@ export class GameEngine {
           gear: snap.gear,
           nitroActive: snap.nitroActive,
           braking: snap.braking,
+          reversing: snap.reversing,
           checkpoint: this.raceManager.state.checkpointIndex,
           lap: this.raceManager.state.lap,
           finished: this.raceManager.state.phase === 'finished',
@@ -726,13 +728,11 @@ export class GameEngine {
         });
       }
 
-      // Emit telemetry to HUD at ~15 Hz to keep React UI silky smooth
       this.telemetryTimer += dt;
       if (this.telemetryTimer >= 0.066) {
         this.telemetryTimer = 0;
         const zone = getZoneAtPosition(carPos.x, carPos.z);
-        const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(carQuat);
-        const headingRad = Math.atan2(fwd.x, fwd.z);
+        const headingRad = Math.atan2(carForward.x, carForward.z);
         this.onTelemetry?.({
           speedKmh: Math.round(snap.speedKmh),
           rpm: snap.rpm,
@@ -751,6 +751,7 @@ export class GameEngine {
           cameraMode: this.cameraSystem.mode,
           activeChunks,
           drawCalls: this.renderer.info.render.calls,
+          wrongWay: this.raceManager.state.wrongWay,
         });
         if (this.raceManager.state.active) {
           this.onRaceUpdate?.({ ...this.raceManager.state });

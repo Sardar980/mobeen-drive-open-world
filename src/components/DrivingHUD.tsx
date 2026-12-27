@@ -146,8 +146,18 @@ export const DrivingHUD: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Wrong-Way Alert & Recovery */}
+      {(telemetry.wrongWay || raceState.wrongWay) && (
+        <div className="drift-banner" style={{ background: 'rgba(239,68,68,0.95)', color: '#fff', pointerEvents: 'auto' }}>
+          <span>⚠ WRONG WAY! </span>
+          <button className="btn btn-sm btn-outline" onClick={onResetCar} style={{ marginLeft: 8 }}>
+            RECOVER TO TRACK (R)
+          </button>
+        </div>
+      )}
+
       {/* Drift Toast */}
-      {telemetry.isDrifting && (
+      {telemetry.isDrifting && !telemetry.wrongWay && (
         <div className="drift-banner">
           DRIFTING! +{telemetry.driftScoreCurrent}/s • TOTAL {telemetry.driftScoreTotal.toLocaleString()}
         </div>
@@ -164,7 +174,10 @@ export const DrivingHUD: React.FC<Props> = ({
       )}
 
       {/* Bottom Controls & Speedometer */}
-      <div className="hud-bottom">
+      <div
+        className="hud-bottom"
+        style={{ flexDirection: settings.controlLayout === 'left_handed' ? 'row-reverse' : 'row' }}
+      >
         {/* Left: Touch Steering Controls */}
         <div className="hud-steer-zone">
           {settings.controlScheme === 'wheel' ? (

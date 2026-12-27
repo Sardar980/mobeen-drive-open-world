@@ -26,15 +26,24 @@ export type BodyKitStyle = 'stock' | 'street_aero' | 'widebody';
 export type HeadlightTint = 'halogen' | 'xenon' | 'ice_blue' | 'rally_yellow';
 export type NeonColor = 'none' | '#00e5ff' | '#ff2a55' | '#ffb800' | '#00ff88' | '#a855f7';
 
-export type UpgradeKey = 'engine' | 'turbo' | 'transmission' | 'brakes' | 'suspension' | 'tires' | 'nitro';
+export type UpgradeKey =
+  | 'engine'
+  | 'acceleration'
+  | 'brakes'
+  | 'handling'
+  | 'suspension'
+  | 'tires'
+  | 'transmission'
+  | 'nitro';
 
 export interface VehicleUpgrades {
   engine: number;       // 0..5
-  turbo: number;        // 0..5
-  transmission: number; // 0..5
+  acceleration: number; // 0..5 (turbo / launch torque)
   brakes: number;       // 0..5
+  handling: number;     // 0..5 (steering rack & aero balance)
   suspension: number;   // 0..5
   tires: number;        // 0..5
+  transmission: number; // 0..5
   nitro: number;        // 0..5
 }
 
@@ -59,9 +68,13 @@ export interface VehicleSpec {
   starter: boolean;
   price: number;
   description: string;
-  modelType: 'glb_ferrari' | 'glb_truck' | 'procedural';
-  glbPath?: string;
-  bodyArchetype:
+  modelType: 'glb_ferrari' | 'glb_truck' | 'glb_kenney' | 'glb_khronos';
+  glbPath: string;
+  glbLicense: string;
+  glbSource: string;
+  glbRotationY?: number;
+  hasNativeInterior?: boolean;
+  bodyArchetype?:
     | 'hatchback'
     | 'sedan'
     | 'classic_sports'
@@ -98,7 +111,7 @@ export interface VehicleSpec {
     dampingCompression: number;
     frictionSlip: number;
     rollInfluence: number;
-    offroadCapability: number; // 0.35 .. 1.0
+    offroadCapability: number;
     maxSteerRad: number;
     nitroForce: number;
   };
@@ -113,11 +126,11 @@ export interface VehicleSpec {
   defaultColor: string;
   defaultFinish: PaintFinish;
   stats: {
-    speed: number;        // 0..100
-    acceleration: number; // 0..100
-    handling: number;     // 0..100
-    braking: number;      // 0..100
-    offroad: number;      // 0..100
+    speed: number;
+    acceleration: number;
+    handling: number;
+    braking: number;
+    offroad: number;
   };
 }
 
@@ -136,7 +149,9 @@ export type TimeOfDay = 'sunrise' | 'day' | 'sunset' | 'night';
 export type CameraMode = 'chase' | 'close_chase' | 'cockpit' | 'hood' | 'cinematic' | 'free';
 
 export type ControlScheme = 'buttons' | 'wheel' | 'tilt';
+export type ControlLayout = 'standard' | 'compact' | 'left_handed';
 export type TransmissionMode = 'auto' | 'manual';
+export type AppLanguage = 'en' | 'ur' | 'es' | 'ar' | 'fr';
 
 export type BiomeId =
   | 'modern_city'
@@ -160,29 +175,27 @@ export interface WorldZone {
   id: BiomeId;
   name: string;
   subtitle: string;
-  center: [number, number]; // [x, z] in meters (-2000..2000)
+  center: [number, number];
   radius: number;
   surface: 'asphalt' | 'dirt' | 'snow' | 'sand' | 'cobble';
   defaultWeather: WeatherType;
   color: string;
   hasGarage: boolean;
-  spawnPoint: [number, number, number]; // [x, z, headingRad]
+  spawnPoint: [number, number, number];
   elevationBase: number;
 }
 
 export type MissionCategory =
-  | 'Street Racing'
-  | 'Circuit Racing'
+  | 'City Racing'
   | 'Mountain Racing'
-  | 'Off-Road'
-  | 'Rally'
-  | 'Delivery'
-  | 'Time Trial'
-  | 'Speed Trap'
-  | 'Drift Challenge'
-  | 'Stunt Challenge'
-  | 'Checkpoint'
-  | 'Boss Duel';
+  | 'Highway Racing'
+  | 'Off-Road Racing'
+  | 'Forest Racing'
+  | 'Drift Challenges'
+  | 'Time Trials'
+  | 'Championship Events'
+  | 'Multiplayer Events'
+  | 'Special Challenges';
 
 export interface MissionDef {
   id: string;
@@ -194,12 +207,13 @@ export interface MissionDef {
   zoneId: BiomeId;
   weather: WeatherType;
   timeOfDay: TimeOfDay;
-  startPos: [number, number, number]; // x, z, heading
+  startPos: [number, number, number];
   waypoints: Array<[number, number]>;
-  laps: number;
+  laps: number; // 3..5 laps for circuit & race missions
   aiCount: number;
-  aiDifficulty: number; // 0.65 .. 1.15
+  aiDifficulty: number;
   bossName?: string;
+  championshipId?: string;
   timeLimitSec?: number;
   targetDriftScore?: number;
   targetSpeedKmh?: number;
@@ -209,6 +223,17 @@ export interface MissionDef {
   rewardCoins: number;
   rewardXp: number;
   unlockRequirementCount: number;
+}
+
+export interface ChampionshipDef {
+  id: string;
+  title: string;
+  subtitle: string;
+  tier: number;
+  missionIds: string[];
+  bonusCoins: number;
+  bonusXp: number;
+  unlockVehicleId?: string;
 }
 
 export interface DriverCharacter {
@@ -226,16 +251,22 @@ export interface DriverCharacter {
 
 export interface GameSettings {
   graphics: GraphicsTier;
+  resolutionScale: number; // 0.6 .. 1.5
+  targetFps: 30 | 45 | 60;
   musicVolume: number;
   engineVolume: number;
   sfxVolume: number;
   environmentVolume: number;
   controlScheme: ControlScheme;
+  controlLayout: ControlLayout;
   transmission: TransmissionMode;
   cameraMode: CameraMode;
   unit: 'KMH' | 'MPH';
   showMinimap: boolean;
   steeringSensitivity: number;
+  cameraSensitivity: number;
+  aiDifficultyMultiplier: number; // 0.75 (Easy), 1.0 (Normal), 1.2 (Pro)
+  language: AppLanguage;
   introSeen: boolean;
 }
 
@@ -267,6 +298,7 @@ export interface PlayerProfile {
   id: string;
   username: string;
   email?: string;
+  emailVerified?: boolean;
   isGuest: boolean;
   authProvider: 'guest' | 'email' | 'google';
   level: number;
@@ -281,6 +313,7 @@ export interface PlayerProfile {
   customizations: Record<string, VehicleCustomization>;
   upgrades: Record<string, VehicleUpgrades>;
   completedMissions: Record<string, { stars: number; bestTimeSec: number; bestScore: number }>;
+  championshipPoints: Record<string, number>;
   claimedRewardTokens: string[];
   rewardHistory: RewardHistoryEntry[];
   raceHistory: RaceHistoryEntry[];
@@ -301,8 +334,8 @@ export interface TelemetryData {
   speedKmh: number;
   rpm: number;
   maxRpm: number;
-  gear: number; // -1 = R, 0 = N, 1..6
-  nitro: number; // 0..100
+  gear: number;
+  nitro: number;
   isDrifting: boolean;
   driftScoreCurrent: number;
   driftScoreTotal: number;
@@ -315,6 +348,7 @@ export interface TelemetryData {
   cameraMode: CameraMode;
   activeChunks: number;
   drawCalls: number;
+  wrongWay: boolean;
 }
 
 export interface ActiveRaceState {
@@ -334,10 +368,11 @@ export interface ActiveRaceState {
   totalRacers: number;
   bestLapSec: number;
   currentLapStartSec: number;
-  cargoIntegrity: number; // 0..100
+  cargoIntegrity: number;
   maxJumpMeters: number;
   maxSpeedHitKmh: number;
   driftScoreTotal: number;
+  wrongWay: boolean;
   failReason?: string;
   claimToken: string;
   results?: RaceResultSummary;
@@ -352,6 +387,7 @@ export interface RaceResultSummary {
   stars: number;
   coinsEarned: number;
   xpEarned: number;
+  championshipPointsEarned?: number;
   standings: Array<{
     id: string;
     name: string;
@@ -400,6 +436,7 @@ export interface RemoteVehiclePacket {
   gear: number;
   nitroActive: boolean;
   braking: boolean;
+  reversing?: boolean;
   checkpoint: number;
   lap: number;
   finished: boolean;
@@ -412,6 +449,7 @@ export type AppScreen =
   | 'auth'
   | 'lobby'
   | 'garage'
+  | 'library'
   | 'missions'
   | 'multiplayer'
   | 'store'

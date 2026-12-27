@@ -88,8 +88,8 @@ export class AIOpponentManager {
     const rightX = Math.cos(baseHeading);
     const rightZ = -Math.sin(baseHeading);
 
-    // Filter out heavy GLB models for bulk AI to guarantee smooth FPS on mobile
-    const aiPool = VEHICLES.filter((v) => v.modelType === 'procedural');
+    // Use lightweight preloaded Kenney CC0 GLB vehicles for AI pack (smooth FPS even with 18 AI)
+    const aiPool = VEHICLES.filter((v) => v.modelType === 'glb_kenney');
 
     for (let i = 0; i < actualCount; i++) {
       const spec = bossName && i === 0 ? aiPool[aiPool.length - 1] : aiPool[(i * 3 + 1) % aiPool.length];

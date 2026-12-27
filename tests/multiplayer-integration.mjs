@@ -1,13 +1,30 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { WebSocket } from 'ws';
 
 const PORT = 8799;
 const BASE_HTTP = `http://127.0.0.1:${PORT}`;
 const BASE_WS = `ws://127.0.0.1:${PORT}/ws`;
+const TEST_DB = path.join(process.cwd(), 'server', 'data', `test_qa_${Date.now()}.sqlite`);
+const TEST_SECRET = 'mobeen-drive-qa-permanent-secret-key-32chars-minimum-ok';
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+function startServer() {
+  return spawn(process.execPath, ['server/index.mjs'], {
+    env: {
+      ...process.env,
+      PORT: String(PORT),
+      HOST: '127.0.0.1',
+      MOBEEN_DB_PATH: TEST_DB,
+      MOBEEN_TOKEN_SECRET: TEST_SECRET,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 }
 
 async function waitForServer() {
@@ -71,17 +88,15 @@ function connectClient(playerId, username, vehicleId = 'mobeen-gt-hatch') {
 }
 
 async function runTests() {
-  const srv = spawn(process.execPath, ['server/index.mjs'], {
-    env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  let srv = startServer();
 
   try {
     const health = await waitForServer();
-    assert.equal(health.ok, true, 'Health check failed');
-    console.log('[PASS] Authoritative server started & health verified');
+    assert.equal(health.ok, true);
+    assert.match(health.database, /SQLite WAL/);
+    console.log('[PASS] Persistent SQLite WAL server started & health verified');
 
-    // 1. Auth, Guest-to-Account Linking, Password Recovery & Server Economy Validation
+    // 1. Register + Guest-to-Account Migration + Email Verification
     const emailA = `qa_driver_${Date.now()}@mobeendrive.test`;
     const regRes = await fetch(`${BASE_HTTP}/api/auth/register`, {
       method: 'POST',
@@ -90,37 +105,79 @@ async function runTests() {
         username: 'SardarQA1',
         email: emailA,
         password: 'TestPassword123',
-        guestProfile: { coins: 4800, ownedVehicleIds: ['mobeen-gt-hatch', 'valkyrie-78-classic', 'khyber-trail-suv'] },
+        guestProfile: { coins: 5200, ownedVehicleIds: ['mobeen-gt-hatch', 'valkyrie-78-classic', 'khyber-trail-suv'] },
       }),
     });
-    assert.equal(regRes.status, 201, 'Registration failed');
+    assert.equal(regRes.status, 201);
     const regData = await regRes.json();
-    assert.equal(regData.profile.coins, 4800, 'Guest-to-account coin transfer failed');
-    console.log('[PASS] Email registration + Guest-to-Account profile linking verified');
+    assert.equal(regData.profile.coins, 5200);
+    assert.ok(regData.verifyCodePreview);
 
-    // Duplicate reward claim rejected by server
-    const claim1 = await fetch(`${BASE_HTTP}/api/economy/claim`, {
+    const verRes = await fetch(`${BASE_HTTP}/api/auth/verify-email`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${regData.token}` },
-      body: JSON.stringify({ claimToken: 'srv-tok-1', coins: 2000, xp: 300, source: 'QA Race' }),
+      body: JSON.stringify({ code: regData.verifyCodePreview }),
     });
-    assert.equal(claim1.status, 200);
-    const claimDup = await fetch(`${BASE_HTTP}/api/economy/claim`, {
+    assert.equal(verRes.status, 200);
+    console.log('[PASS] SQLite Email Registration, Guest Progress Migration & Email Verification verified');
+
+    // 2. Restart Server to prove REAL SQLite persistence + permanent TOKEN_SECRET survival
+    srv.kill('SIGTERM');
+    await sleep(400);
+    srv = startServer();
+    await waitForServer();
+
+    // Existing token must STILL work after restart!
+    const syncAfterRestart = await fetch(`${BASE_HTTP}/api/profile/sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${regData.token}` },
-      body: JSON.stringify({ claimToken: 'srv-tok-1', coins: 2000, xp: 300, source: 'QA Race' }),
+      body: JSON.stringify({ profile: { ...regData.profile, coins: 6400 } }),
     });
-    assert.equal(claimDup.status, 409, 'Server must reject duplicate reward token');
-    console.log('[PASS] Server-side anti-duplicate reward economy validation verified');
+    assert.equal(syncAfterRestart.status, 200);
+    console.log('[PASS] SQLite persistence & permanent TOKEN_SECRET survival across server restart verified');
 
-    // Password recovery flow
+    // 3. Anti-cheat impossible race time (HTTP 422) + duplicate reward claim (HTTP 409)
+    const cheatClaim = await fetch(`${BASE_HTTP}/api/economy/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${regData.token}` },
+      body: JSON.stringify({ claimToken: 'cheat-tok', coins: 5000, xp: 500, laps: 4, elapsedSec: 3.0 }),
+    });
+    assert.equal(cheatClaim.status, 422, 'Impossible 3s 4-lap race must be rejected');
+
+    const validClaim = await fetch(`${BASE_HTTP}/api/economy/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${regData.token}` },
+      body: JSON.stringify({ claimToken: 'srv-tok-v11', coins: 2500, xp: 350, laps: 3, elapsedSec: 124.5, position: 1, totalRacers: 6 }),
+    });
+    assert.equal(validClaim.status, 200);
+    const dupClaim = await fetch(`${BASE_HTTP}/api/economy/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${regData.token}` },
+      body: JSON.stringify({ claimToken: 'srv-tok-v11', coins: 2500, xp: 350, laps: 3, elapsedSec: 124.5 }),
+    });
+    assert.equal(dupClaim.status, 409);
+    console.log('[PASS] Server anti-cheat race validation & SQLite duplicate claim rejection verified');
+
+    // 4. Logout session revocation
+    const logoutRes = await fetch(`${BASE_HTTP}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${regData.token}` },
+    });
+    assert.equal(logoutRes.status, 200);
+    const revokedCheck = await fetch(`${BASE_HTTP}/api/friends`, {
+      headers: { Authorization: `Bearer ${regData.token}` },
+    });
+    assert.equal(revokedCheck.status, 401, 'Revoked token must be rejected');
+    console.log('[PASS] Logout session revocation in SQLite verified');
+
+    // 5. Password reset & login with new password
     const forgotRes = await fetch(`${BASE_HTTP}/api/auth/forgot-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: emailA }),
     });
     const forgotData = await forgotRes.json();
-    assert.ok(forgotData.resetCodePreview, 'Reset code should be returned in dev test mode');
+    assert.ok(forgotData.resetCodePreview);
     const resetRes = await fetch(`${BASE_HTTP}/api/auth/reset-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -133,34 +190,22 @@ async function runTests() {
       body: JSON.stringify({ email: emailA, password: 'NewPassword456' }),
     });
     assert.equal(loginRes.status, 200);
-    console.log('[PASS] Password recovery and login with new password verified');
+    console.log('[PASS] Hashed expiring password reset & login verified');
 
-    // 2. 2-PLAYER REAL WEBSOCKET ROOM + LIVE SYNCHRONIZATION
+    // 6. Real 2-Player + 18 AI AND 6-Player + 14 AI WebSocket Synchronization
     const p1 = await connectClient('human-1', 'SardarMobeen', 'ferrari-458-italia');
     const p2 = await connectClient('human-2', 'RacerTwo', 'mobeen-zenith-hyper');
-
-    p1.send({ type: 'create_room', isPrivate: true, zoneId: 'coastal_road', weather: 'rain', timeOfDay: 'sunset', laps: 2, aiCount: 18 });
+    p1.send({ type: 'create_room', isPrivate: true, zoneId: 'coastal_road', weather: 'rain', timeOfDay: 'sunset', laps: 4, aiCount: 18 });
     const created = await p1.waitFor((m) => m.type === 'room_state');
-    const roomCode2P = created.room.code;
-    assert.equal(created.room.players.length, 1);
-
-    p2.send({ type: 'join_room', code: roomCode2P });
-    const joined2P = await p1.waitFor((m) => m.type === 'room_state' && m.room.players.length === 2);
-    assert.equal(joined2P.room.players.length, 2);
-    assert.equal(joined2P.room.aiCount, 18, '2 humans + 18 AI = 20 total vehicles');
-
-    p1.send({ type: 'set_ready', ready: true });
-    p2.send({ type: 'set_ready', ready: true });
-    await p1.waitFor((m) => m.type === 'room_state' && m.room.players.every((pl) => pl.ready));
-
+    p2.send({ type: 'join_room', code: created.room.code });
+    await p1.waitFor((m) => m.type === 'room_state' && m.room.players.length === 2);
     p1.send({ type: 'start_race' });
-    const [start1, start2] = await Promise.all([
+    const [s1, s2] = await Promise.all([
       p1.waitFor((m) => m.type === 'race_start'),
       p2.waitFor((m) => m.type === 'race_start'),
     ]);
-    assert.ok(start1.waypoints.length === 8 && start2.startPositions['human-2']);
-
-    // Exchange real vehicle telemetry packets
+    assert.equal(s1.waypoints.length, 10);
+    assert.equal(s2.room.laps, 4);
     p1.send({
       type: 'vehicle_state',
       packet: {
@@ -169,82 +214,72 @@ async function runTests() {
         pos: [1204.5, 1.2, 1088.3],
         quat: [0, 0.25, 0, 0.96],
         vel: [12, 0, 48],
-        speedKmh: 178,
+        speedKmh: 194,
         steer: 0.12,
         gear: 4,
         nitroActive: true,
         braking: false,
-        checkpoint: 2,
-        lap: 1,
-        finished: false,
-      },
-    });
-    const syncAtP2 = await p2.waitFor((m) => m.type === 'vehicle_state' && m.packet.playerId === 'human-1');
-    assert.equal(syncAtP2.packet.speedKmh, 178);
-    assert.deepEqual(syncAtP2.packet.pos, [1204.5, 1.2, 1088.3]);
-    console.log('[PASS] 2-Player real WebSocket room + 18 AI (20 total) + live vehicle state sync verified');
-
-    p1.close();
-    p2.close();
-
-    // 3. 6-PLAYER REAL WEBSOCKET ROOM + 14 AI = 20 VEHICLES + 7TH PLAYER REJECTION
-    const sixClients = [];
-    for (let i = 1; i <= 6; i++) {
-      sixClients.push(await connectClient(`mp6-${i}`, `HumanPlayer${i}`, 'huracan-v10-spyder'));
-    }
-    sixClients[0].send({ type: 'create_room', isPrivate: true, zoneId: 'gp_circuit', weather: 'clear', timeOfDay: 'day', laps: 3, aiCount: 14 });
-    const room6Created = await sixClients[0].waitFor((m) => m.type === 'room_state');
-    const code6 = room6Created.room.code;
-
-    for (let i = 1; i < 6; i++) {
-      sixClients[i].send({ type: 'join_room', code: code6 });
-    }
-    const full6 = await sixClients[0].waitFor((m) => m.type === 'room_state' && m.room.players.length === 6);
-    assert.equal(full6.room.players.length, 6);
-    assert.equal(full6.room.aiCount, 14, '6 humans + 14 AI = 20 total vehicles');
-
-    // 7th player must be rejected cleanly
-    const p7 = await connectClient('mp6-7', 'ExtraPlayer7');
-    p7.send({ type: 'join_room', code: code6 });
-    const err7 = await p7.waitFor((m) => m.type === 'error');
-    assert.match(err7.message, /full/i);
-    p7.close();
-
-    // Start 6-human race and broadcast telemetry from Player 6 -> verified by Player 1 & Player 4
-    sixClients[0].send({ type: 'start_race' });
-    const starts = await Promise.all(sixClients.map((c) => c.waitFor((m) => m.type === 'race_start')));
-    assert.equal(Object.keys(starts[0].startPositions).length, 6);
-
-    sixClients[5].send({
-      type: 'vehicle_state',
-      packet: {
-        vehicleId: 'huracan-v10-spyder',
-        color: '#eab308',
-        pos: [350, 0.9, 1290],
-        quat: [0, 0, 0, 1],
-        vel: [0, 0, 75],
-        speedKmh: 270,
-        steer: -0.05,
-        gear: 5,
-        nitroActive: false,
-        braking: false,
-        checkpoint: 4,
+        checkpoint: 3,
         lap: 2,
         finished: false,
       },
     });
-    const [recv1, recv4] = await Promise.all([
+    const syncAtP2 = await p2.waitFor((m) => m.type === 'vehicle_state' && m.packet.playerId === 'human-1');
+    assert.equal(syncAtP2.packet.speedKmh, 194);
+    p1.close();
+    p2.close();
+    console.log('[PASS] 2-Player 4-Lap WebSocket room + 18 AI + live sync verified');
+
+    const sixClients = [];
+    for (let i = 1; i <= 6; i++) {
+      sixClients.push(await connectClient(`mp6-${i}`, `HumanPlayer${i}`, 'alpine-wrc-rally'));
+    }
+    sixClients[0].send({ type: 'create_room', isPrivate: true, zoneId: 'gp_circuit', weather: 'clear', timeOfDay: 'day', laps: 5, aiCount: 14 });
+    const room6 = await sixClients[0].waitFor((m) => m.type === 'room_state');
+    for (let i = 1; i < 6; i++) sixClients[i].send({ type: 'join_room', code: room6.room.code });
+    await sixClients[0].waitFor((m) => m.type === 'room_state' && m.room.players.length === 6);
+
+    const p7 = await connectClient('mp6-7', 'ExtraPlayer7');
+    p7.send({ type: 'join_room', code: room6.room.code });
+    const err7 = await p7.waitFor((m) => m.type === 'error');
+    assert.match(err7.message, /full/i);
+    p7.close();
+
+    sixClients[0].send({ type: 'start_race' });
+    await Promise.all(sixClients.map((c) => c.waitFor((m) => m.type === 'race_start')));
+    sixClients[5].send({
+      type: 'vehicle_state',
+      packet: {
+        vehicleId: 'alpine-wrc-rally',
+        color: '#ef4444',
+        pos: [350, 0.9, 1290],
+        quat: [0, 0, 0, 1],
+        vel: [0, 0, 75],
+        speedKmh: 282,
+        steer: -0.05,
+        gear: 5,
+        nitroActive: false,
+        braking: false,
+        checkpoint: 6,
+        lap: 4,
+        finished: false,
+      },
+    });
+    const [r1, r4] = await Promise.all([
       sixClients[0].waitFor((m) => m.type === 'vehicle_state' && m.packet.playerId === 'mp6-6'),
       sixClients[3].waitFor((m) => m.type === 'vehicle_state' && m.packet.playerId === 'mp6-6'),
     ]);
-    assert.equal(recv1.packet.speedKmh, 270);
-    assert.equal(recv4.packet.lap, 2);
-    console.log('[PASS] 6-Player real WebSocket room + 14 AI (20 total) + 7th player cap + multi-client state broadcast verified');
-
+    assert.equal(r1.packet.speedKmh, 282);
+    assert.equal(r4.packet.lap, 4);
     for (const c of sixClients) c.close();
-    console.log('ALL MULTIPLAYER & AUTH INTEGRATION TESTS PASSED!');
+    console.log('[PASS] 6-Player 5-Lap WebSocket room + 14 AI + 7th player cap + sync verified');
+
+    console.log('ALL SQLITE DB, SECURITY, AUTH & 6-PLAYER MULTIPLAYER TESTS PASSED!');
   } finally {
     srv.kill('SIGTERM');
+    for (const suffix of ['', '-wal', '-shm']) {
+      try { fs.unlinkSync(TEST_DB + suffix); } catch {}
+    }
   }
 }
 

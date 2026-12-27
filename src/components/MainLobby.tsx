@@ -6,6 +6,8 @@ import {
   Flag,
   Flame,
   Gift,
+  Library,
+  LogOut,
   Map,
   Play,
   Settings,
@@ -29,10 +31,12 @@ interface Props {
   onOpenMissions: () => void;
   onOpenMultiplayer: () => void;
   onOpenGarage: () => void;
+  onOpenLibrary: () => void;
   onOpenWorldMap: () => void;
   onOpenStore: () => void;
   onOpenProfile: () => void;
   onOpenSettings: () => void;
+  onLogout: () => void;
   onRevEngine: () => void;
 }
 
@@ -46,10 +50,12 @@ export const MainLobby: React.FC<Props> = ({
   onOpenMissions,
   onOpenMultiplayer,
   onOpenGarage,
+  onOpenLibrary,
   onOpenWorldMap,
   onOpenStore,
   onOpenProfile,
   onOpenSettings,
+  onLogout,
   onRevEngine,
 }) => {
   const car = getVehicleById(profile.selectedVehicleId);
@@ -86,6 +92,9 @@ export const MainLobby: React.FC<Props> = ({
           <button id="btn-settings" className="icon-btn" onClick={onOpenSettings} title="Settings">
             <Settings size={18} />
           </button>
+          <button id="btn-logout" className="icon-btn" onClick={onLogout} title="Logout / Account">
+            <LogOut size={16} />
+          </button>
         </div>
       </header>
 
@@ -94,7 +103,7 @@ export const MainLobby: React.FC<Props> = ({
         <button id="btn-play" className="nav-card nav-primary" onClick={onPlayQuickRace}>
           <Play size={20} />
           <div>
-            <strong>PLAY</strong>
+            <strong>PLAY (3-LAP RACE)</strong>
             <span>Instant Grid Race (AI Pack)</span>
           </div>
         </button>
@@ -110,8 +119,8 @@ export const MainLobby: React.FC<Props> = ({
         <button id="btn-career" className="nav-card" onClick={onOpenCareer}>
           <Trophy size={19} className="text-amber" />
           <div>
-            <strong>CAREER</strong>
-            <span>{completedCount}/120 Missions Cleared</span>
+            <strong>CAREER & CUPS</strong>
+            <span>{completedCount}/120 Missions • 6 Cups</span>
           </div>
         </button>
 
@@ -127,6 +136,9 @@ export const MainLobby: React.FC<Props> = ({
           <button id="btn-garage" className="nav-mini" onClick={onOpenGarage}>
             <Car size={18} /> <span>GARAGE</span>
           </button>
+          <button id="btn-library" className="nav-mini" onClick={onOpenLibrary}>
+            <Library size={18} /> <span>LIBRARY</span>
+          </button>
           <button id="btn-missions" className="nav-mini" onClick={onOpenMissions}>
             <Flag size={18} /> <span>MISSIONS</span>
           </button>
@@ -138,9 +150,6 @@ export const MainLobby: React.FC<Props> = ({
           </button>
           <button id="btn-profile" className="nav-mini" onClick={onOpenProfile}>
             <User size={18} /> <span>PROFILE</span>
-          </button>
-          <button className="nav-mini" onClick={onOpenSettings}>
-            <Settings size={18} /> <span>SETTINGS</span>
           </button>
         </div>
       </aside>

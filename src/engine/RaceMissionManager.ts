@@ -4,6 +4,8 @@ import { ActiveRaceState, MissionDef, RaceResultSummary, RemoteVehiclePacket } f
 import { AIOpponentManager } from './AIOpponentManager';
 import { VehiclePhysicsSnapshot } from './VehiclePhysics';
 
+const FIA_POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
+
 export class RaceMissionManager {
   public state: ActiveRaceState = {
     active: false,
@@ -24,6 +26,7 @@ export class RaceMissionManager {
     maxJumpMeters: 0,
     maxSpeedHitKmh: 0,
     driftScoreTotal: 0,
+    wrongWay: false,
     claimToken: '',
   };
 
@@ -36,34 +39,43 @@ export class RaceMissionManager {
   private lastCountdownInt = 4;
 
   constructor(scene: THREE.Scene) {
-    const gateGeo = new THREE.TorusGeometry(8.5, 0.45, 10, 28, Math.PI);
+    const gateGeo = new THREE.TorusGeometry(9.2, 0.5, 10, 28, Math.PI);
     const gateMat = new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
       emissive: 0xf59e0b,
-      emissiveIntensity: 1.4,
+      emissiveIntensity: 1.5,
       roughness: 0.2,
     });
     this.gateMesh = new THREE.Mesh(gateGeo, gateMat);
 
-    const beaconGeo = new THREE.CylinderGeometry(0.4, 2.2, 48, 10, 1, true);
+    const beaconGeo = new THREE.CylinderGeometry(0.45, 2.4, 52, 10, 1, true);
     const beaconMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.26,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
     this.beaconMesh = new THREE.Mesh(beaconGeo, beaconMat);
-    this.beaconMesh.position.y = 24;
+    this.beaconMesh.position.y = 26;
 
-    const nextGeo = new THREE.RingGeometry(4.5, 6.2, 20);
+    const nextGeo = new THREE.RingGeometry(4.8, 6.6, 20);
     nextGeo.rotateX(-Math.PI / 2);
-    const nextMat = new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.45, side: THREE.DoubleSide });
+    const nextMat = new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.5, side: THREE.DoubleSide });
     this.nextGateMesh = new THREE.Mesh(nextGeo, nextMat);
 
     this.checkpointVisual.add(this.gateMesh, this.beaconMesh, this.nextGateMesh);
     this.checkpointVisual.visible = false;
     scene.add(this.checkpointVisual);
+  }
+
+  public getRecoveryPose(): [number, number, number] | null {
+    if (this.waypoints.length < 2) return null;
+    const prevIdx = (this.state.checkpointIndex - 1 + this.waypoints.length) % this.waypoints.length;
+    const prev = this.waypoints[prevIdx];
+    const next = this.waypoints[this.state.checkpointIndex];
+    const heading = Math.atan2(next[0] - prev[0], next[1] - prev[1]);
+    return [prev[0], prev[1], heading];
   }
 
   public startFreeDrive(): void {
@@ -88,6 +100,7 @@ export class RaceMissionManager {
       maxJumpMeters: 0,
       maxSpeedHitKmh: 0,
       driftScoreTotal: 0,
+      wrongWay: false,
       claimToken: '',
     };
   }
@@ -125,6 +138,7 @@ export class RaceMissionManager {
       maxJumpMeters: 0,
       maxSpeedHitKmh: 0,
       driftScoreTotal: 0,
+      wrongWay: false,
       claimToken: `${mode}:${mission?.id ?? 'race'}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
     };
     this.updateGateVisual();
@@ -133,6 +147,7 @@ export class RaceMissionManager {
   public update(
     dt: number,
     playerPos: THREE.Vector3,
+    playerForward: THREE.Vector3,
     phys: VehiclePhysicsSnapshot,
     aiManager: AIOpponentManager,
     remotePlayers: RemoteVehiclePacket[],
@@ -144,7 +159,6 @@ export class RaceMissionManager {
       return { finishedJustNow: false, failedJustNow: false };
     }
 
-    // Countdown sequence 3 -> 2 -> 1 -> GO!
     if (this.state.phase === 'countdown') {
       this.state.countdownValue -= dt;
       const curInt = Math.ceil(this.state.countdownValue);
@@ -161,13 +175,11 @@ export class RaceMissionManager {
       return { finishedJustNow: false, failedJustNow: false };
     }
 
-    // Racing phase
     this.state.elapsedSec += dt;
     if (this.state.timeRemainingSec !== undefined) {
       this.state.timeRemainingSec = Math.max(0, this.state.timeRemainingSec - dt);
     }
 
-    // Track speed trap, drift score, jump distance, and fragile cargo damage
     this.state.maxSpeedHitKmh = Math.max(this.state.maxSpeedHitKmh, phys.speedKmh);
     if (phys.isDrifting) {
       this.state.driftScoreTotal += Math.round(phys.driftRatePerSec * dt);
@@ -189,11 +201,22 @@ export class RaceMissionManager {
       this.airborneStartPos = null;
     }
 
-    // Sequential checkpoint validation (prevents shortcuts / false finishes)
+    // Wrong-way detection + sequential checkpoint validation
     if (this.waypoints.length > 0) {
       const targetWp = this.waypoints[this.state.checkpointIndex];
-      const distToGate = Math.hypot(playerPos.x - targetWp[0], playerPos.z - targetWp[1]);
-      if (distToGate < 24) {
+      const toGateX = targetWp[0] - playerPos.x;
+      const toGateZ = targetWp[1] - playerPos.z;
+      const distToGate = Math.hypot(toGateX, toGateZ);
+
+      if (distToGate > 15 && phys.speedKmh > 12) {
+        const dot = (playerForward.x * toGateX + playerForward.z * toGateZ) / distToGate;
+        this.state.wrongWay = dot < -0.42;
+      } else {
+        this.state.wrongWay = false;
+      }
+
+      if (distToGate < 26) {
+        this.state.wrongWay = false;
         this.state.checkpointIndex++;
         if (this.state.checkpointIndex >= this.waypoints.length) {
           const lapTime = this.state.elapsedSec - this.state.currentLapStartSec;
@@ -203,7 +226,6 @@ export class RaceMissionManager {
           this.state.currentLapStartSec = this.state.elapsedSec;
 
           if (this.state.lap >= this.state.totalLaps) {
-            // Check special mission target conditions at finish
             const m = this.state.mission;
             if (m?.targetSpeedKmh && this.state.maxSpeedHitKmh < m.targetSpeedKmh) {
               this.state.phase = 'failed';
@@ -237,7 +259,6 @@ export class RaceMissionManager {
       }
     }
 
-    // Immediate completion for Drift / Stunt / Speed Trap if target met + timer expires
     if (this.state.timeRemainingSec !== undefined && this.state.timeRemainingSec <= 0) {
       const m = this.state.mission;
       const metDrift = m?.targetDriftScore && this.state.driftScoreTotal >= m.targetDriftScore;
@@ -248,11 +269,11 @@ export class RaceMissionManager {
         return { finishedJustNow: true, failedJustNow: false };
       }
       this.state.phase = 'failed';
-      this.state.failReason = 'Time expired before reaching the objective!';
+      this.state.failReason = 'Time expired before reaching the finish!';
       return { finishedJustNow: false, failedJustNow: true };
     }
 
-    // Live position calculation across Local + Remote Humans + AI Racers
+    // Live position tracking
     const wp = this.waypoints[this.state.checkpointIndex] ?? [0, 0];
     const myDist = Math.hypot(wp[0] - playerPos.x, wp[1] - playerPos.z);
     const myScore = this.state.lap * 10000 + this.state.checkpointIndex * 200 - myDist * 0.2;
@@ -280,6 +301,7 @@ export class RaceMissionManager {
     localVehicleName: string
   ): void {
     this.state.phase = 'finished';
+    this.state.wrongWay = false;
     this.checkpointVisual.visible = false;
 
     const entries: RaceResultSummary['standings'] = [
@@ -321,9 +343,7 @@ export class RaceMissionManager {
       if (b.finished) return 1;
       return 0;
     });
-    entries.forEach((e, idx) => {
-      e.position = idx + 1;
-    });
+    entries.forEach((e, idx) => { e.position = idx + 1; });
 
     const localStanding = entries.find((e) => e.isLocal)!;
     const pos = localStanding.position;
@@ -331,20 +351,13 @@ export class RaceMissionManager {
     const won = total === 1 ? true : pos === 1;
 
     const stars = total === 1
-      ? this.state.timeRemainingSec !== undefined && this.state.timeRemainingSec > 18
-        ? 3
-        : this.state.timeRemainingSec !== undefined && this.state.timeRemainingSec > 7
-          ? 2
-          : 3
-      : pos === 1
-        ? 3
-        : pos <= Math.max(2, Math.ceil(total * 0.4))
-          ? 2
-          : 1;
+      ? this.state.timeRemainingSec !== undefined && this.state.timeRemainingSec > 18 ? 3 : 2
+      : pos === 1 ? 3 : pos <= Math.max(2, Math.ceil(total * 0.4)) ? 2 : 1;
 
-    const baseCoins = this.state.mission?.rewardCoins ?? (2200 + total * 350);
-    const baseXp = this.state.mission?.rewardXp ?? (320 + total * 45);
+    const baseCoins = this.state.mission?.rewardCoins ?? (2600 + total * 400 + this.state.totalLaps * 500);
+    const baseXp = this.state.mission?.rewardXp ?? (360 + total * 50 + this.state.totalLaps * 80);
     const mult = stars === 3 ? 1.0 : stars === 2 ? 0.72 : 0.45;
+    const championshipPointsEarned = this.state.mission?.championshipId ? (FIA_POINTS[pos - 1] ?? 1) : undefined;
 
     this.state.position = pos;
     this.state.results = {
@@ -356,6 +369,7 @@ export class RaceMissionManager {
       stars,
       coinsEarned: Math.round(baseCoins * mult),
       xpEarned: Math.round(baseXp * mult),
+      championshipPointsEarned,
       standings: entries,
     };
   }
@@ -373,7 +387,7 @@ export class RaceMissionManager {
 
     this.gateMesh.position.set(cur[0], cy, cur[1]);
     this.gateMesh.rotation.y = Math.atan2(next[0] - cur[0], next[1] - cur[1]);
-    this.beaconMesh.position.set(cur[0], cy + 24, cur[1]);
+    this.beaconMesh.position.set(cur[0], cy + 26, cur[1]);
     this.nextGateMesh.position.set(next[0], ny + 0.5, next[1]);
   }
 }

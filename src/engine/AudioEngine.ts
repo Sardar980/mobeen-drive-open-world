@@ -326,11 +326,32 @@ export class AudioEngine {
     osc.stop(now + 0.06);
   }
 
+  private bgMusicEl: HTMLAudioElement | null = null;
+
   private startBackgroundMusicLoop(): void {
+    if (typeof Audio !== 'undefined' && !this.bgMusicEl) {
+      try {
+        const audio = new Audio('./assets/audio/music_racing_main.ogg');
+        audio.loop = true;
+        audio.volume = Math.max(0, Math.min(1, this.volumes.music * 0.35));
+        this.bgMusicEl = audio;
+        void audio.play().catch(() => {
+          // Will start automatically on next user gesture
+        });
+      } catch {
+        // Fallback to procedural loop
+      }
+    }
     if (this.musicTimer !== null) return;
-    // Subtle dark cinematic racing bassline pulse (never overpowers engine audio)
     const notes = [55, 55, 65.41, 73.42, 55, 55, 82.41, 73.42];
     this.musicTimer = window.setInterval(() => {
+      if (this.bgMusicEl) {
+        this.bgMusicEl.volume = Math.max(0, Math.min(1, this.volumes.music * 0.35));
+        if (this.volumes.music > 0.01 && this.bgMusicEl.paused) {
+          void this.bgMusicEl.play().catch(() => {});
+        }
+        return;
+      }
       if (!this.ctx || !this.musicGain || this.ctx.state !== 'running' || this.volumes.music <= 0.01) return;
       const now = this.ctx.currentTime;
       const osc = this.ctx.createOscillator();
@@ -355,6 +376,11 @@ export class AudioEngine {
     if (this.musicTimer !== null) {
       clearInterval(this.musicTimer);
       this.musicTimer = null;
+    }
+    if (this.bgMusicEl) {
+      this.bgMusicEl.pause();
+      this.bgMusicEl.src = '';
+      this.bgMusicEl = null;
     }
     void this.ctx?.close();
     this.ctx = null;

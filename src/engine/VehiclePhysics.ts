@@ -241,13 +241,21 @@ export class VehiclePhysicsController {
     const lateralSpeedMs = this.chassisBody.velocity.dot(rightWorld);
     const speedKmh = Math.abs(forwardSpeedMs) * 3.6;
 
-    // Effective upgraded parameters
+    // Effective upgraded parameters (all 8 tuning categories)
+    const upgEngine = this.upgrades.engine ?? 0;
+    const upgAccel = this.upgrades.acceleration ?? 0;
+    const upgBrakes = this.upgrades.brakes ?? 0;
+    const upgHandling = this.upgrades.handling ?? 0;
+    const upgTires = this.upgrades.tires ?? 0;
+    const upgTrans = this.upgrades.transmission ?? 0;
+    const upgNitro = this.upgrades.nitro ?? 0;
+
     const maxSpeedKmh =
       this.spec.physics.maxSpeedKmh *
-      (1 + this.upgrades.engine * 0.055 + this.upgrades.turbo * 0.03 + this.upgrades.transmission * 0.015);
+      (1 + upgEngine * 0.055 + upgAccel * 0.025 + upgTrans * 0.015);
     const engineMultiplier =
-      1 + this.upgrades.engine * 0.11 + (this.spec.supports.turbo ? this.upgrades.turbo * 0.09 : 0);
-    const brakeForce = this.spec.physics.maxBrakeForce * (1 + this.upgrades.brakes * 0.14);
+      1 + upgEngine * 0.10 + upgAccel * 0.11;
+    const brakeForce = this.spec.physics.maxBrakeForce * (1 + upgBrakes * 0.14);
 
     // Surface & Weather traction calculation
     const surface = getSurfaceAtPosition(px, pz);
@@ -258,7 +266,11 @@ export class VehiclePhysicsController {
         ? rawSurfaceGrip + (1 - rawSurfaceGrip) * this.spec.physics.offroadCapability * 0.68
         : 1.0;
     const weatherGrip = WEATHER_FRICTION[weather] ?? 1.0;
-    const baseTireGrip = this.spec.physics.frictionSlip * (1 + this.upgrades.tires * 0.11) * offroadCompensation * weatherGrip;
+    const baseTireGrip =
+      this.spec.physics.frictionSlip *
+      (1 + upgTires * 0.11 + upgHandling * 0.05) *
+      offroadCompensation *
+      weatherGrip;
 
     // Apply traction per wheel; drop rear traction during handbrake for authentic drift
     for (let i = 0; i < 4; i++) {
@@ -266,16 +278,16 @@ export class VehiclePhysicsController {
       this.vehicle.wheelInfos[i].frictionSlip = isRear && input.handbrake ? baseTireGrip * 0.34 : baseTireGrip;
     }
 
-    // Speed-sensitive steering smoothing
-    const speedSteerFactor = Math.max(0.28, 1 - (speedKmh / (maxSpeedKmh * 1.15)) * 0.68);
-    const targetSteer = input.steer * this.spec.physics.maxSteerRad * speedSteerFactor;
-    this.currentSteer += (targetSteer - this.currentSteer) * Math.min(1, clampedDt * 11);
+    // Speed-sensitive steering smoothing (enhanced by Handling upgrade)
+    const speedSteerFactor = Math.max(0.28, 1 - (speedKmh / (maxSpeedKmh * 1.15)) * (0.68 - upgHandling * 0.03));
+    const targetSteer = input.steer * (this.spec.physics.maxSteerRad * (1 + upgHandling * 0.03)) * speedSteerFactor;
+    this.currentSteer += (targetSteer - this.currentSteer) * Math.min(1, clampedDt * (11 + upgHandling * 1.2));
     this.vehicle.setSteeringValue(this.currentSteer, 0);
     this.vehicle.setSteeringValue(this.currentSteer, 1);
 
     // Gearbox logic (Automatic & Manual)
     this.shiftCooldown = Math.max(0, this.shiftCooldown - clampedDt);
-    const shiftDelay = Math.max(0.06, 0.22 - this.upgrades.transmission * 0.03);
+    const shiftDelay = Math.max(0.06, 0.22 - upgTrans * 0.03);
     const reversing = input.brake > 0.15 && forwardSpeedMs < 1.5;
 
     if (transmission === 'manual') {
@@ -302,8 +314,8 @@ export class VehiclePhysicsController {
     }
 
     // Nitro system
-    const nitroDrainRate = 24 - this.upgrades.nitro * 2.2;
-    const nitroRechargeRate = 4.5 + this.upgrades.nitro * 1.4;
+    const nitroDrainRate = 24 - upgNitro * 2.2;
+    const nitroRechargeRate = 4.5 + upgNitro * 1.4;
     const nitroActive = input.nitro && this.nitro > 3 && input.throttle > 0.1 && !reversing;
     if (nitroActive) {
       this.nitro = Math.max(0, this.nitro - nitroDrainRate * clampedDt);

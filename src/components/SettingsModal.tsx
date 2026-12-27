@@ -1,30 +1,38 @@
 import React from 'react';
-import { Film, Gamepad2, Monitor, Volume2, X } from 'lucide-react';
+import { Film, Gamepad2, Globe, LogOut, Monitor, Shield, Volume2, X } from 'lucide-react';
 import { detectHardwareCapabilities, GRAPHICS_CONFIGS } from '../engine/GraphicsProfile';
-import { ControlScheme, GameSettings, GraphicsTier, TransmissionMode } from '../types/game';
+import {
+  AppLanguage,
+  ControlLayout,
+  ControlScheme,
+  GameSettings,
+  GraphicsTier,
+  TransmissionMode,
+} from '../types/game';
 
 interface Props {
   settings: GameSettings;
   onChange: (patch: Partial<GameSettings>) => void;
   onReplayIntro: () => void;
+  onLogout: () => void;
   onClose: () => void;
 }
 
-export const SettingsModal: React.FC<Props> = ({ settings, onChange, onReplayIntro, onClose }) => {
+export const SettingsModal: React.FC<Props> = ({ settings, onChange, onReplayIntro, onLogout, onClose }) => {
   const hw = detectHardwareCapabilities();
 
   return (
     <div className="modal-backdrop">
       <div className="settings-modal glass-panel">
         <header className="worldmap-header">
-          <h2>GAME SETTINGS & HARDWARE OPTIMIZATION</h2>
+          <h2>GAME SETTINGS, PERFORMANCE & PRIVACY</h2>
           <button className="icon-btn" onClick={onClose}><X size={18} /></button>
         </header>
 
         <div className="settings-scroll">
-          {/* GRAPHICS */}
+          {/* GRAPHICS, RESOLUTION & FPS */}
           <section className="settings-section">
-            <h3><Monitor size={16} /> ADAPTIVE GRAPHICS PROFILE</h3>
+            <h3><Monitor size={16} /> GRAPHICS, RESOLUTION & FRAME RATE</h3>
             <p className="muted-sm">
               Detected Hardware: {hw.rendererName} • ~{hw.deviceMemoryGb}GB RAM • {hw.cpuCores} Cores • Recommended: <strong>{hw.recommendedTier}</strong>
             </p>
@@ -37,14 +45,34 @@ export const SettingsModal: React.FC<Props> = ({ settings, onChange, onReplayInt
                     disabled={blocked}
                     className={settings.graphics === t ? 'active' : ''}
                     onClick={() => onChange({ graphics: t })}
-                    title={blocked ? 'Hardware does not meet ULTRA tier requirements' : GRAPHICS_CONFIGS[t].description}
                   >
                     {t} {blocked ? '(Unsupported)' : ''}
                   </button>
                 );
               })}
             </div>
-            <p className="muted-sm mt-6">{GRAPHICS_CONFIGS[settings.graphics].description}</p>
+            <div className="slider-row">
+              <span>RENDER RESOLUTION</span>
+              <input
+                type="range"
+                min={0.6}
+                max={1.5}
+                step={0.1}
+                value={settings.resolutionScale}
+                onChange={(e) => onChange({ resolutionScale: parseFloat(e.target.value) })}
+              />
+              <strong>{Math.round(settings.resolutionScale * 100)}%</strong>
+            </div>
+            <div className="cust-group mt-6">
+              <label>TARGET FRAME RATE</label>
+              <div className="chip-row">
+                {([30, 45, 60] as const).map((fps) => (
+                  <button key={fps} className={settings.targetFps === fps ? 'active' : ''} onClick={() => onChange({ targetFps: fps })}>
+                    {fps} FPS
+                  </button>
+                ))}
+              </div>
+            </div>
           </section>
 
           {/* INDEPENDENT AUDIO VOLUMES */}
@@ -71,9 +99,9 @@ export const SettingsModal: React.FC<Props> = ({ settings, onChange, onReplayInt
             ))}
           </section>
 
-          {/* CONTROLS & TRANSMISSION */}
+          {/* CONTROLS, LAYOUT & SENSITIVITY */}
           <section className="settings-section">
-            <h3><Gamepad2 size={16} /> DRIVING CONTROLS & TRANSMISSION</h3>
+            <h3><Gamepad2 size={16} /> CONTROLS, LAYOUT & AI DIFFICULTY</h3>
             <div className="cust-group">
               <label>MOBILE STEERING METHOD</label>
               <div className="chip-row">
@@ -89,27 +117,47 @@ export const SettingsModal: React.FC<Props> = ({ settings, onChange, onReplayInt
               </div>
             </div>
 
-            <div className="cust-group">
-              <label>TRANSMISSION</label>
+            <div className="cust-group mt-6">
+              <label>TOUCH CONTROL LAYOUT</label>
               <div className="chip-row">
-                {(['auto', 'manual'] as TransmissionMode[]).map((tr) => (
+                {(['standard', 'compact', 'left_handed'] as ControlLayout[]).map((ly) => (
                   <button
-                    key={tr}
-                    className={settings.transmission === tr ? 'active' : ''}
-                    onClick={() => onChange({ transmission: tr })}
+                    key={ly}
+                    className={settings.controlLayout === ly ? 'active' : ''}
+                    onClick={() => onChange({ controlLayout: ly })}
                   >
-                    {tr.toUpperCase()}
+                    {ly.replace('_', ' ').toUpperCase()}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="cust-group">
-              <label>SPEED UNIT</label>
+            <div className="cust-group mt-6">
+              <label>TRANSMISSION & SPEED UNIT</label>
               <div className="chip-row">
+                {(['auto', 'manual'] as TransmissionMode[]).map((tr) => (
+                  <button key={tr} className={settings.transmission === tr ? 'active' : ''} onClick={() => onChange({ transmission: tr })}>
+                    {tr.toUpperCase()}
+                  </button>
+                ))}
                 {(['KMH', 'MPH'] as const).map((u) => (
                   <button key={u} className={settings.unit === u ? 'active' : ''} onClick={() => onChange({ unit: u })}>
                     {u}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="cust-group mt-6">
+              <label>AI OPPONENT DIFFICULTY</label>
+              <div className="chip-row">
+                {([['EASY', 0.78], ['NORMAL', 1.0], ['PRO', 1.18]] as const).map(([lbl, val]) => (
+                  <button
+                    key={lbl}
+                    className={Math.abs(settings.aiDifficultyMultiplier - val) < 0.05 ? 'active' : ''}
+                    onClick={() => onChange({ aiDifficultyMultiplier: val })}
+                  >
+                    {lbl}
                   </button>
                 ))}
               </div>
@@ -127,13 +175,41 @@ export const SettingsModal: React.FC<Props> = ({ settings, onChange, onReplayInt
               />
               <strong>{settings.steeringSensitivity.toFixed(2)}x</strong>
             </div>
+            <div className="slider-row">
+              <span>CAMERA SENSITIVITY</span>
+              <input
+                type="range"
+                min={0.5}
+                max={1.8}
+                step={0.05}
+                value={settings.cameraSensitivity}
+                onChange={(e) => onChange({ cameraSensitivity: parseFloat(e.target.value) })}
+              />
+              <strong>{settings.cameraSensitivity.toFixed(2)}x</strong>
+            </div>
           </section>
 
-          {/* CINEMATIC INTRO */}
+          {/* LANGUAGE & ACCOUNT / PRIVACY */}
           <section className="settings-section">
-            <button className="btn btn-outline" onClick={onReplayIntro}>
-              <Film size={15} /> REPLAY CINEMATIC INTRO
-            </button>
+            <h3><Globe size={16} /> LANGUAGE & ACCOUNT PRIVACY</h3>
+            <div className="chip-row">
+              {([['en', 'English'], ['ur', 'اردو (Urdu)'], ['ar', 'العربية'], ['es', 'Español'], ['fr', 'Français']] as Array<[AppLanguage, string]>).map(([code, name]) => (
+                <button key={code} className={settings.language === code ? 'active' : ''} onClick={() => onChange({ language: code })}>
+                  {name}
+                </button>
+              ))}
+            </div>
+            <p className="muted-sm mt-6">
+              <Shield size={12} /> Local profile data is stored safely on-device; online accounts sync encrypted credentials via HTTPS/WSS.
+            </p>
+            <div className="row-gap mt-8">
+              <button className="btn btn-outline" onClick={onReplayIntro}>
+                <Film size={15} /> REPLAY CINEMATIC INTRO
+              </button>
+              <button id="btn-settings-logout" className="btn btn-ghost" onClick={onLogout}>
+                <LogOut size={15} /> LOGOUT / SWITCH ACCOUNT
+              </button>
+            </div>
           </section>
         </div>
       </div>

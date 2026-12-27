@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: mobeen-drive-multiplayer
+    runtime: node
+    plan: starter
+    buildCommand: npm ci
+    startCommand: node server/index.mjs
+    healthCheckPath: /api/health
+    disk:
+      name: mobeen-drive-sqlite
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MOBEEN_DB_PATH
+        value: /var/data/mobeen_drive.sqlite
+      - key: MOBEEN_TOKEN_SECRET
+        generateValue: true
+      - key: FRONTEND_APP_URL
+        value: https://mobeen-drive-open-world.vercel.app

@@ -358,6 +358,73 @@ export class WorldStreamingManager {
       landmarkGroup.add(tier);
     }
 
+    // 4. Illuminated Petrol Stations along Major Highways (Mobeen Energy Fuel Canopy + Shop + Pumps)
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.65, roughness: 0.3 });
+    const brandTrimMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 0.9 });
+    const pumpMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.4, metalness: 0.3 });
+    this.sharedMats.push(canopyMat, brandTrimMat, pumpMat);
+
+    const petrolLocations: Array<[number, number]> = [
+      [34, -220],
+      [634, 180],
+      [-566, 220],
+      [34, -955],
+    ];
+    for (const [px, pz] of petrolLocations) {
+      const py = sampleTerrainHeight(px, pz);
+      const station = new THREE.Group();
+      station.position.set(px, py, pz);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(22, 1.1, 14), canopyMat);
+      roof.position.y = 6.2;
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(22.4, 0.35, 14.4), brandTrimMat);
+      trim.position.y = 6.6;
+      const shop = new THREE.Mesh(new THREE.BoxGeometry(12, 4.4, 7), this.buildingMat);
+      shop.position.set(14, 2.2, 0);
+      station.add(roof, trim, shop);
+      for (const cx of [-8, 8]) {
+        for (const cz of [-4, 4]) {
+          const col = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 6, 8), this.poleMat);
+          col.position.set(cx, 3, cz);
+          station.add(col);
+        }
+      }
+      for (const fx of [-4, 0, 4]) {
+        const pump = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.7, 0.6), pumpMat);
+        pump.position.set(fx, 0.85, 0);
+        station.add(pump);
+      }
+      landmarkGroup.add(station);
+    }
+
+    // 5. Mountain Highway Arched Concrete Tunnels along Karakoram Pass & Express Ringway
+    const tunnelMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.88, side: THREE.DoubleSide });
+    this.sharedMats.push(tunnelMat);
+    const tunnelCoords: Array<[number, number, number]> = [
+      [-1200, -900, 0],
+      [-600, -1200, Math.PI / 2],
+      [1200, -920, 0],
+    ];
+    for (const [tx, tz, rotY] of tunnelCoords) {
+      const ty = sampleTerrainHeight(tx, tz);
+      const archGeo = new THREE.CylinderGeometry(11.5, 11.5, 64, 16, 1, true, 0, Math.PI);
+      archGeo.rotateZ(Math.PI / 2);
+      archGeo.rotateY(Math.PI / 2);
+      const tunnel = new THREE.Mesh(archGeo, tunnelMat);
+      tunnel.position.set(tx, ty + 0.2, tz);
+      tunnel.rotation.y = rotY;
+      landmarkGroup.add(tunnel);
+      this.sharedGeos.push(archGeo);
+    }
+
+    // 6. Real Licensed VirtualCity GLB Architectural Plaza Landmark in Mobeen Metropolis
+    const vCity = this.assets.getCachedGLB('./assets/models/world/virtual_city.glb');
+    if (vCity) {
+      const plaza = vCity.scene.clone(true);
+      plaza.scale.setScalar(0.55);
+      plaza.position.set(110, sampleTerrainHeight(110, -110) + 0.1, -110);
+      landmarkGroup.add(plaza);
+    }
+
     this.worldRoot.add(landmarkGroup);
   }
 
