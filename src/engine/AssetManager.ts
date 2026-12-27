@@ -151,7 +151,6 @@ export class AssetManager {
             this.loadGLB('./assets/models/env/tree_spruce.glb'),
             this.loadGLB('./assets/models/env/tree_palm.glb'),
             this.loadGLB('./assets/models/env/street_lamp.glb'),
-            this.loadGLB('./assets/models/world/virtual_city.glb'),
             this.loadGLB('./assets/models/driver_male.glb'),
             this.loadGLB('./assets/models/driver_female.glb'),
           ]);
@@ -171,7 +170,7 @@ export class AssetManager {
       onProgress?.({ loaded: i, total, percent: Math.round((i / total) * 100), stage: tasks[i].label });
       await tasks[i].run();
     }
-    onProgress?.({ loaded: total, total, percent: 100, stage: 'AAA Realistic 28-Vehicle & Open-World Pipeline Ready' });
+    onProgress?.({ loaded: total, total, percent: 100, stage: 'AAA Realistic 56-Vehicle & Open-World Pipeline Ready' });
   }
 
   public async loadPBRSet(id: string, repX = 6, repY = 6): Promise<PBRMaterialMaps> {

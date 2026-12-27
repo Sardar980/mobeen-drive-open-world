@@ -1,10 +1,12 @@
 {
-  "version": "1.2.0",
-  "coreBundledBytes": 190332603,
-  "coreBundledMiB": 181.52,
-  "hdPacksTotalBytes": 520263563,
-  "hdPacksTotalMiB": 496.16,
-  "combinedTotalMiB": 677.68,
+  "version": "1.3.0",
+  "coreBundledBytes": 243870117,
+  "coreBundledMiB": 232.57,
+  "hdPacksTotalBytes": 730641900,
+  "hdPacksTotalMiB": 696.79,
+  "combinedTotalBytes": 974512017,
+  "combinedTotalMiB": 929.37,
+  "combinedTotalMB": 974.51,
   "packs": [
     {
       "id": "pack-4k-biome-pbr",
@@ -230,13 +232,13 @@
     },
     {
       "id": "pack-4k-sky-hdri",
-      "title": "4K Cinema Sky & HDRI Reflections Pack",
-      "description": "6 genuine 4K 32-bit Poly Haven CC0 HDRI light domes for photorealistic clearcoat vehicle reflections across Day, Sunset, Night City, Mountain Night, Storm & Alpine biomes.",
+      "title": "4K Cinema Sky & Showroom HDRI Pack",
+      "description": "Genuine 4K 32-bit Poly Haven CC0 HDRI light domes for photorealistic clearcoat vehicle & showroom reflections across Day, Sunset, Night City, Mountain, Storm & Studio scenes.",
       "license": "CC0 1.0 Public Domain (Poly Haven)",
       "recommendedTier": "HIGH / ULTRA",
-      "fileCount": 6,
-      "totalBytes": 138189578,
-      "totalMiB": 131.79,
+      "fileCount": 8,
+      "totalBytes": 178416835,
+      "totalMiB": 170.15,
       "files": [
         {
           "id": "kloofendal_48d_partly_cloudy_puresky_4k",
@@ -279,13 +281,27 @@
           "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/autumn_forest_04_4k.hdr",
           "bytes": 30215494,
           "md5": "216c3a9937cfd2aa9951ab28f74ad599"
+        },
+        {
+          "id": "venice_sunset_4k",
+          "localKey": "/hd-packs/env/venice_sunset_4k.hdr",
+          "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/venice_sunset_4k.hdr",
+          "bytes": 22841596,
+          "md5": "a3b4033c7b0cfd19c3e442feabef96db"
+        },
+        {
+          "id": "kloppenheim_06_puresky_4k",
+          "localKey": "/hd-packs/env/kloppenheim_06_puresky_4k.hdr",
+          "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/kloppenheim_06_puresky_4k.hdr",
+          "bytes": 17385661,
+          "md5": "63e9826c43b973f8b6ecb07cb6a89227"
         }
       ]
     },
     {
       "id": "pack-4k-photogrammetry",
-      "title": "4K Photogrammetry Cliffs & Boulders Pack",
-      "description": "Genuine laser-scanned Poly Haven CC0 2K/4K photogrammetry boulders, mountain rock faces, and desert canyon cliffs.",
+      "title": "4K Photogrammetry Mountain Cliffs & Boulders Pack",
+      "description": "Genuine laser-scanned Poly Haven CC0 2K/4K photogrammetry boulders, alpine rock faces, and desert canyon cliffs.",
       "license": "CC0 1.0 Public Domain (Poly Haven)",
       "recommendedTier": "ULTRA",
       "fileCount": 15,
@@ -396,6 +412,137 @@
           "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/2k/namaqualand_cliff_01/namaqualand_cliff_01_nor_gl_2k.jpg",
           "bytes": 3865130,
           "md5": "f930f6de4058ae9ca480b7e08fd78849"
+        }
+      ]
+    },
+    {
+      "id": "pack-4k-showroom-cockpit",
+      "title": "4K Showroom, Village & Cockpit Interior PBR Pack",
+      "description": "4096\u00d74096 Poly Haven CC0 Diffuse, Normal & Roughness maps for luxury dealership tiles, leather/wood cockpit interiors, village cobble, and alpine rock walls.",
+      "license": "CC0 1.0 Public Domain (Poly Haven)",
+      "recommendedTier": "HIGH / ULTRA",
+      "fileCount": 17,
+      "totalBytes": 170151080,
+      "totalMiB": 162.27,
+      "files": [
+        {
+          "id": "cobblestone_floor_08_diff_4k",
+          "localKey": "/hd-packs/textures/pbr/cobblestone_floor_08/diff_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/cobblestone_floor_08/cobblestone_floor_08_diff_4k.jpg",
+          "bytes": 7857231,
+          "md5": "af2a0e9b91b4f544c4eab44a8bc1c354"
+        },
+        {
+          "id": "cobblestone_floor_08_nor_4k",
+          "localKey": "/hd-packs/textures/pbr/cobblestone_floor_08/nor_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/cobblestone_floor_08/cobblestone_floor_08_nor_gl_4k.jpg",
+          "bytes": 14731782,
+          "md5": "149e98bdaa640bb26f271f4725635a52"
+        },
+        {
+          "id": "cobblestone_floor_08_rough_4k",
+          "localKey": "/hd-packs/textures/pbr/cobblestone_floor_08/rough_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/cobblestone_floor_08/cobblestone_floor_08_rough_4k.jpg",
+          "bytes": 6066604,
+          "md5": "31887840b3019064c4c4ca73d36006c9"
+        },
+        {
+          "id": "rock_wall_04_diff_4k",
+          "localKey": "/hd-packs/textures/pbr/rock_wall_04/diff_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/rock_wall_04/rock_wall_04_diff_4k.jpg",
+          "bytes": 14203714,
+          "md5": "db1d8360143ba40504896d3fcd6159b0"
+        },
+        {
+          "id": "rock_wall_04_nor_4k",
+          "localKey": "/hd-packs/textures/pbr/rock_wall_04/nor_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/rock_wall_04/rock_wall_04_nor_gl_4k.jpg",
+          "bytes": 13798286,
+          "md5": "fb90a87cd6ae5b12c664eff3438d02e6"
+        },
+        {
+          "id": "rock_wall_04_rough_4k",
+          "localKey": "/hd-packs/textures/pbr/rock_wall_04/rough_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/rock_wall_04/rock_wall_04_rough_4k.jpg",
+          "bytes": 6373547,
+          "md5": "ab3315e44114f1a6e70707f32c95a1d5"
+        },
+        {
+          "id": "concrete_tiles_02_diff_4k",
+          "localKey": "/hd-packs/textures/pbr/concrete_tiles_02/diff_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/concrete_tiles_02/concrete_tiles_02_diff_4k.jpg",
+          "bytes": 11457049,
+          "md5": "9b044d8efb6ccf6e4a4d95da0627b8ca"
+        },
+        {
+          "id": "concrete_tiles_02_nor_4k",
+          "localKey": "/hd-packs/textures/pbr/concrete_tiles_02/nor_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/concrete_tiles_02/concrete_tiles_02_nor_gl_4k.jpg",
+          "bytes": 11500340,
+          "md5": "27ff8c92197db317baf5e341dd58c667"
+        },
+        {
+          "id": "concrete_tiles_02_rough_4k",
+          "localKey": "/hd-packs/textures/pbr/concrete_tiles_02/rough_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/concrete_tiles_02/concrete_tiles_02_rough_4k.jpg",
+          "bytes": 3332016,
+          "md5": "b488993fb9d86422e33dd385c367601a"
+        },
+        {
+          "id": "leather_red_02_nor_4k",
+          "localKey": "/hd-packs/textures/pbr/leather_red_02/nor_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/leather_red_02/leather_red_02_nor_gl_4k.jpg",
+          "bytes": 14059723,
+          "md5": "5f7d73c9f102087c0ffb51e8ca6b799d"
+        },
+        {
+          "id": "leather_red_02_rough_4k",
+          "localKey": "/hd-packs/textures/pbr/leather_red_02/rough_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/leather_red_02/leather_red_02_rough_4k.jpg",
+          "bytes": 11940074,
+          "md5": "93975818db9b112924dc61b7d9fbe0c3"
+        },
+        {
+          "id": "dark_wood_diff_4k",
+          "localKey": "/hd-packs/textures/pbr/dark_wood/diff_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/dark_wood/dark_wood_diff_4k.jpg",
+          "bytes": 10548308,
+          "md5": "fb929d07e3ce3ddcf0c571a52a9b305b"
+        },
+        {
+          "id": "dark_wood_nor_4k",
+          "localKey": "/hd-packs/textures/pbr/dark_wood/nor_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/dark_wood/dark_wood_nor_gl_4k.jpg",
+          "bytes": 6714634,
+          "md5": "d87ecd21259d921ca3a28dd73d1b7a51"
+        },
+        {
+          "id": "dark_wood_rough_4k",
+          "localKey": "/hd-packs/textures/pbr/dark_wood/rough_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/dark_wood/dark_wood_rough_4k.jpg",
+          "bytes": 8747349,
+          "md5": "aad82cecc56e3b49e4a2a69322f8c642"
+        },
+        {
+          "id": "metal_plate_diff_4k",
+          "localKey": "/hd-packs/textures/pbr/metal_plate/diff_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/metal_plate/metal_plate_diff_4k.jpg",
+          "bytes": 9734135,
+          "md5": "4d1ed5c168014dab33fe21e42feb3ebe"
+        },
+        {
+          "id": "metal_plate_nor_4k",
+          "localKey": "/hd-packs/textures/pbr/metal_plate/nor_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/metal_plate/metal_plate_nor_gl_4k.jpg",
+          "bytes": 7515712,
+          "md5": "68556e8b215cf5b0a02d1ccc8e9b4225"
+        },
+        {
+          "id": "metal_plate_rough_4k",
+          "localKey": "/hd-packs/textures/pbr/metal_plate/rough_4k.jpg",
+          "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/metal_plate/metal_plate_rough_4k.jpg",
+          "bytes": 11570576,
+          "md5": "a18864a8484315e41be2f5030a35e699"
         }
       ]
     }

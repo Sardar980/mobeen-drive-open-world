@@ -63,10 +63,10 @@ export const WORLD_ZONES: WorldZone[] = [
     center: [-1250, -1100],
     radius: 620,
     surface: 'asphalt',
-    defaultWeather: 'fog',
+    defaultWeather: 'clear',
     color: '#64748b',
     hasGarage: true,
-    spawnPoint: [-1100, -900, -Math.PI / 4],
+    spawnPoint: [-1078.5, -920, 2.27],
     elevationBase: 14,
   },
   {
@@ -234,12 +234,19 @@ export function getZoneAtPosition(x: number, z: number): WorldZone {
 }
 
 /**
- * Deterministic road grid + express ringway mask.
- * Returns true if (x, z) lies on a paved asphalt road corridor so terrain flattens cleanly onto roads.
+ * Winding alpine switchback centerline for the Karakoram Mountain Pass & Glacier Summit road.
+ * Runs from z = -600 (foothills) up to z = -1760 (Glacier Summit) with authentic hairpins.
+ */
+export function getMountainSwitchbackX(z: number): number {
+  return -1180 + Math.sin((z + 600) * 0.0115) * 165 + Math.cos((z + 600) * 0.0042) * 75;
+}
+
+/**
+ * Deterministic road grid + express ringway + winding mountain switchback road mask.
+ * Returns 0..1 where 1 lies on a paved asphalt road corridor so terrain blends cleanly onto roads.
  */
 export function getRoadFactor(x: number, z: number): number {
   const ROAD_HALF = 9.5;
-  // Primary cardinal highways every 500m plus city grid every 160m inside city bounds
   const inCity = Math.abs(x) < 750 && Math.abs(z) < 750;
   let minDist = Infinity;
 
@@ -254,6 +261,15 @@ export function getRoadFactor(x: number, z: number): number {
     const gx = Math.abs(((x + 80) % 160 + 160) % 160 - 80);
     const gz = Math.abs(((z + 80) % 160 + 160) % 160 - 80);
     minDist = Math.min(minDist, gx, gz);
+  }
+
+  // Winding Karakoram Switchback Mountain Pass highway (z from -1780 to -580)
+  if (z <= -580 && z >= -1780 && x < -780 && x > -1650) {
+    const swX = getMountainSwitchbackX(z);
+    // Approximate perpendicular distance to sinusoidal curve
+    const slope = Math.cos((z + 600) * 0.0115) * 165 * 0.0115 - Math.sin((z + 600) * 0.0042) * 75 * 0.0042;
+    const perpDist = Math.abs(x - swX) / Math.hypot(1, slope);
+    minDist = Math.min(minDist, perpDist);
   }
 
   // Orbital Grand Highway Ring at radius 920m
@@ -279,7 +295,7 @@ export function getRoadFactor(x: number, z: number): number {
 
 /**
  * Continuous heightmap function shared between the visual displaced terrain mesh and physics ground height.
- * Flattens smoothly along road corridors and water basins so cars drive reliably at 350+ km/h.
+ * Features dramatic steep alpine peaks, cliffside mountain switchback climbs, rolling valleys, and coastal waters.
  */
 export function sampleTerrainHeight(x: number, z: number): number {
   const road = getRoadFactor(x, z);
@@ -299,31 +315,31 @@ export function sampleTerrainHeight(x: number, z: number): number {
     return -3.2 * t * t;
   }
 
-  // Mountain & snow elevation in NW quadrant (x < -750, z < -650)
-  const nwWeight = Math.max(0, Math.min(1, (-x - 650) / 700)) * Math.max(0, Math.min(1, (-z - 550) / 700));
-  const mountainNoise =
-    (Math.sin(x * 0.0045) * Math.cos(z * 0.0045) * 18 +
-      Math.sin(x * 0.011 + z * 0.009) * 8 +
-      Math.cos(x * 0.023 - z * 0.019) * 3.5 +
-      24) *
-    nwWeight;
+  // Dramatic Karakoram Mountain & Glacier Summit elevation in NW quadrant (x < -600, z < -520)
+  const nwWeight = Math.max(0, Math.min(1, (-x - 580) / 520)) * Math.max(0, Math.min(1, (-z - 500) / 520));
+  const climbProgress = Math.max(0, Math.min(1, (-z - 580) / 1150));
+  const peakRidges =
+    Math.abs(Math.sin(x * 0.0052 + 0.6) * Math.cos(z * 0.0048)) * 34 +
+    Math.sin(x * 0.0115 + z * 0.0095) * 12 +
+    Math.cos(x * 0.022 - z * 0.018) * 5.2;
+  const mountainNoise = (climbProgress * 32 + peakRidges + 8) * nwWeight;
 
   // Off-road hills in East
   const eastWeight = Math.max(0, Math.min(1, (x - 1050) / 550)) * Math.max(0, Math.min(1, 1 - Math.abs(z + 250) / 650));
-  const offroadHills = (Math.sin(x * 0.012) * Math.cos(z * 0.014) * 7 + 5) * eastWeight;
+  const offroadHills = (Math.sin(x * 0.012) * Math.cos(z * 0.014) * 8.5 + 5.5) * eastWeight;
 
   // Rolling countryside hills in SW
   const swWeight = Math.max(0, Math.min(1, (-x - 500) / 600)) * Math.max(0, Math.min(1, (z - 650) / 600));
-  const countryHills = (Math.sin(x * 0.007) * Math.sin(z * 0.008) * 4.5 + 2.6) * swWeight;
+  const countryHills = (Math.sin(x * 0.007) * Math.sin(z * 0.008) * 5.5 + 3.0) * swWeight;
 
   // Desert mesas in NE
   const neWeight = Math.max(0, Math.min(1, (x - 850) / 650)) * Math.max(0, Math.min(1, (-z - 750) / 650));
-  const desertDunes = (Math.sin(x * 0.008 + z * 0.005) * 5.2 + 3.0) * neWeight;
+  const desertDunes = (Math.sin(x * 0.008 + z * 0.005) * 6.5 + 3.5) * neWeight;
 
   const rawHeight = mountainNoise + offroadHills + countryHills + desertDunes;
-  // Blend down smoothly onto roads while preserving gentle highway grades
-  const roadGrade = Math.min(rawHeight * 0.28, 10);
-  return rawHeight * (1 - road) + roadGrade * road;
+  // Preserve genuine uphill/downhill mountain pass road climb up to 28m while carving smooth cliff shelves!
+  const roadClimb = climbProgress * 26 * nwWeight + Math.min(rawHeight * 0.22, 6);
+  return rawHeight * (1 - road) + roadClimb * road;
 }
 
 export function getSurfaceAtPosition(x: number, z: number): WorldZone['surface'] {

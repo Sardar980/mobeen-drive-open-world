@@ -1,53 +1,45 @@
-# MOBEEN DRIVE: OPEN WORLD v1.2.0 — Realistic Visual & Gameplay QA Report
+# MOBEEN DRIVE: OPEN WORLD v1.3.0 — VISUAL & GAMEPLAY QA REPORT
 
-**Official Branding:** `CREATED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS`  
-**QA Date:** 2026-12-27  
-**Test Harness:** `tests/realistic_visual_qa.py` (Headless Chromium WebGL 2 via ANGLE SwiftShader, `1280×720`)
-
----
-
-## 1. Visual Inspection Summary
-
-Every major scene — Main Lobby 3D Showroom, 28-Vehicle Garage, Open-World Free Drive (with live physics acceleration & steering), Cockpit Camera, and Game Library 4K HD Packs — was rendered live in WebGL and visually inspected pixel-by-pixel.
-
-### Verified Visual Evidence Screenshots
-| # | Screenshot | Scene Verified | Result |
-|---|---|---|---|
-| 1 | `docs/screenshots/v12_01_lobby_realistic_car.png` | Main Lobby 3D Showroom displaying starter **Mobeen Apex RS Hot Hatch** (`18,816 tris` CC0 PBR GLB) with metallic clearcoat paint, reflections, and dark multi-spoke alloys. Zero toy Kenney geometry. | **PASS** |
-| 2 | `docs/screenshots/v12_02_garage_hellcat.png` | 28-Vehicle Garage rendering **Dominator Hellcat SRT V8** widebody muscle coupe with red brake calipers, realistic silhouette, and 8-category tuning UI. | **PASS** |
-| 3 | `docs/screenshots/v12_02b_garage_mercedes_300sl.png` | 28-Vehicle Garage rendering **Mercedes-Benz 300 SL Gullwing** (`14.8 MB` CC BY 4.0) with transparent glass, visible red leather interior, chrome vents, and articulated wheels. | **PASS** |
-| 4 | `docs/screenshots/v12_03_open_world_driving.png` | Live Open-World Driving in **Mobeen Metropolis** at **44–48 FPS** (even under software SwiftShader WebGL) on Poly Haven PBR asphalt/concrete, real Poly Haven cloudy HDRI sky reflecting on the car's rear windshield, surrounded by real 3D skyscrapers, apartment towers, garages, and suspension bridges. | **PASS** |
-| 5 | `docs/screenshots/v12_04_cockpit_camera.png` | Live Cockpit Camera mode looking cleanly out over the hood onto the highway with working HUD telemetry (`13 KMH`, Gear `1`, N2O, touch controls). | **PASS** |
-| 6 | `docs/screenshots/v12_05_library_hd_packs.png` | Game Library → Asset Packs showing `181.5 MiB` Core Offline Content + `496.2 MiB` 3 real Downloadable 4K HD Packs (`677.7 MiB` combined) + real device storage quota (`10,240 MiB` free). | **PASS** |
+**Project:** MOBEEN DRIVE: OPEN WORLD (`v1.3.0`)  
+**Branding:** `CREATED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS`  
+**QA Evidence:** 21 automated Playwright screenshots visually inspected pixel-by-pixel across desktop (`1280×720`) and Android landscape (`854×393`, `800×360`), plus live production verification on `https://mobeen-drive-open-world.vercel.app`.
 
 ---
 
-## 2. Visual & Performance Defects Caught & Fixed During QA
+## 1. Visual Verification Matrix (All Screenshots Inspected)
 
-1. **Raw Photogrammetry Tree Size Overflow (Caught & Fixed):**
-   - *Finding:* Poly Haven raw `pine_tree_01.bin` (`905 MB`) and `jacaranda_tree.bin` (`199 MB`) were un-decimated film-grade meshes unsuitable for real-time WebGL/Android.
-   - *Fix:* Replaced with game-ready realistic CC0 GLB trees (`tree_spruce.glb`, `tree_palm.glb`, `tree_oak.glb`, `~3.4–4.0 MB` each, GPU-instanced).
-2. **Meshopt GLB Decoding for BMW M4 Competition (Caught & Fixed):**
-   - *Finding:* `bmw_m4_comp.glb` requires `EXT_meshopt_compression` and `KHR_mesh_quantization`.
-   - *Fix:* Registered `MeshoptDecoder` from `three/examples/jsm/libs/meshopt_decoder.module.js` in `src/engine/AssetManager.ts`.
-3. **Protruding Rectangular Headlight/Indicator Blocks (Caught Visually in v1.2 Pass 1 & Fixed):**
-   - *Finding:* External rectangular light boxes protruded past curved bumpers in showroom shots (`v12_01`, `v12_02b`).
-   - *Fix:* Replaced with flush additive LED glow planes hidden when off and native PBR lens materials, verified clean in Pass 2 screenshots.
-4. **Open-World Software WebGL Frame Budget (Caught in Pass 1 & Fixed):**
-   - *Finding:* Instancing 28× 19k-tri trees × 25 chunks caused a 30s frame stall in software WebGL.
-   - *Fix:* Balanced per-chunk building/tree/boulder budgets and `MEDIUM` `chunkRadius = 1` (`750 m × 750 m` live window). Result: **44–48 FPS** live Open-World driving in software WebGL.
-5. **Cockpit Camera Helmet Occlusion (Caught Visually in Pass 2 & Fixed):**
-   - *Finding:* Driver helmet sphere sat directly in front of the cockpit camera eye anchor.
-   - *Fix:* Adjusted `cockpitAnchor` forward and positioned seated driver back against headrest; verified clear view in `v12_04_cockpit_camera.png`.
-6. **Flat Skybox Replaced with Real Poly Haven HDRI Sky (Improved in Pass 3):**
-   - *Fix:* Bound Poly Haven `day_puresky_1k.hdr` / `sunset_puresky_1k.hdr` / `night_city_1k.hdr` / `storm_overcast_1k.hdr` directly to `worldScene.background` and `worldScene.environment`.
+| # | Screenshot File | Scenario Verified | Result | Key Observations |
+| :-: | :--- | :--- | :---: | :--- |
+| 1 | `docs/screenshots/v13_01_intro_emblem.png` | Cinematic Intro + 3D Metallic Emblem + Real Loading Bar | **PASS** | Original metallic shield emblem centered cleanly, `CREATED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS`, real preload status `AAA Realistic 56-Vehicle & Open-World Pipeline Ready (5/5)`, prominent `SKIP INTRO` button. |
+| 2 | `docs/screenshots/v13_02_lobby_showroom_1280x720.png` | Main Lobby & 3D Dealership Showroom (`1280×720`) | **PASS** | Zero overlaps across topbar, left nav, center 360° bar, and right vehicle card. Enclosed dealership hall with reflective tiled floor, `MOBEEN DRIVE` feature wall, LED pillars, and illuminated titanium turntable. |
+| 3 | `docs/screenshots/v13_02b_lobby_android_854x393.png` | Android Landscape Lobby (`854×393`) | **PASS** | Zero overlaps (`overlaps: []`), all buttons readable & touch-friendly, coins + XP/level + settings + logout cleanly aligned. |
+| 4 | `docs/screenshots/v13_02c_lobby_android_800x360.png` | Ultra-Compact Android Landscape Lobby (`800×360`) | **PASS** | Zero overlaps (`overlaps: []`), all 9 left-sidebar cards (`PLAY RACE`, `OPEN WORLD`, `MISSIONS`, `CHAMPIONSHIPS`, `MULTIPLAYER`, `GARAGE (56)`, `STORE`, `WORLD MAP`, `LIBRARY`) and `LVL 1 • 0/500 XP` fit 100% unclipped. |
+| 5 | `docs/screenshots/v13_03_garage_56_cars_ferrari.png` | 56-Car Garage Browser (`Ferrari 458 Italia GT`, #49/56) | **PASS** | Real 3D Ferrari GLB renders on turntable, large `<`/`>` arrows, 14 category filter pills, `ALL CARS (56)` tab, `UNLOCK FOR 185,000 COINS`. |
+| 6 | `docs/screenshots/v13_03b_garage_f1_racer.png` | 56-Car Garage (`Mobeen F1 Grand Prix Car`, #56/56) | **PASS** | New CC0 GLB streams cleanly on demand and renders with glossy metallic PBR reflections (`450,000 COINS`). |
+| 7 | `docs/screenshots/v13_04_vehicle_customization.png` | Live 3D Vehicle Customization | **PASS** | Real-time 3D GT Wing, forged carbon-fiber widebody fender arches, carbon rear diffuser with fins, and cyan neon underglow visibly mounted on chassis. |
+| 8 | `docs/screenshots/v13_05_store_3d_preview.png` | Dealership Store Live 3D Preview + Insufficient Coins | **PASS** | Clicking `Huracan Evo V10 Supercar` loads its actual 3D GLB on the turntable; clicking `BUY FOR 158,000 COINS` displays accurate insufficient-coins validation notice. |
+| 9 | `docs/screenshots/v13_05b_store_coin_unlock_history.png` | Coin-Based Vehicle Unlock & Purchase History | **PASS** | Purchasing `Volt Compact EV-RS` (`-8,500 C`) deducts coins (`12,000 -> 3,500`), decrements locked dealership count (`53 -> 52`), logs transaction in `PURCHASE HISTORY (1)`, and equips the unlocked blue EV in Showroom & Open World. |
+| 10 | `docs/screenshots/v13_06_driving_forward_city.png` | Live Forward Driving (`+Z`) down Mobeen Metropolis | **PASS** | Pressing `GAS` accelerates strictly forward (`+Z`) in Gear 1 with all 4 wheels grounded; customized car drives down boulevard past glass skyscrapers, petrol station, palm trees, street lamps, and oncoming traffic. |
+| 11 | `docs/screenshots/v13_07_hud_steering_wheel_mode.png` | Steering Mode A: On-Screen Steering Wheel | **PASS** | Interactive touch steering wheel (`MD` hub + red top marker) visible bottom-left with zero HUD overlap; HDRI cloud sky intact. |
+| 12 | `docs/screenshots/v13_07b_hud_tilt_gyro_mode.png` | Steering Mode B: Tilt / Gyroscope + Calibration | **PASS** | `GYRO TILT ACTIVE` + `CALIBRATE CENTER` panel active bottom-left with zero overlap and full WebGL rendering intact. |
+| 13 | `docs/screenshots/v13_08_cockpit_straight_hands_gauges.png` | True 3D Cockpit Interior (Straight Driving) | **PASS** | Both 3D driver arms & gloved hands firmly grip the 3D sport steering wheel; live RPM tachometer needle, Gear `1`, Nitro bar, and angled `MOBEEN DRIVE NAV` GPS display are 100% readable; clear windshield onto Metropolis Boulevard; zero ground/roof/dashboard/seat clipping. |
+| 14 | `docs/screenshots/v13_08b_cockpit_steering_turn.png` | Cockpit Steering Rotation & IK Hand Sync | **PASS** | Steering left visibly rotates the 3D steering wheel ~90° counter-clockwise while both 2-bone IK arms and gloved hands dynamically follow the wheel rim. |
+| 15 | `docs/screenshots/v13_08c_cockpit_freelook_right.png` | Cockpit Free-Look Right | **PASS** | Smooth cabin-bounded look right shows angled GPS screen, passenger bucket seat with red bolsters, passenger door panel, side mirror, and city buildings outside. |
+| 16 | `docs/screenshots/v13_08d_cockpit_freelook_rearseats.png` | Cockpit Free-Look Rear Seats | **PASS** | Unobstructed view of passenger seat, B/C pillars, full rear bench seat, both rear headrests, rear parcel shelf, and palm trees through rear glass with zero headrest/mesh clipping. |
+| 17 | `docs/screenshots/v13_08e_hood_camera.png` | Hood Camera Mode | **PASS** | Glossy hood with real HDRI cloud reflections and clear forward highway sightline. |
+| 18 | `docs/screenshots/v13_08f_cockpit_second_vehicle_suv.png` | Cockpit Interior — Second Vehicle (`Khyber Trail 4x4 SUV`) | **PASS** | Taller/wider SUV cabin, paint-matched red hood & wing mirrors, gloved hands on wheel, live gauges & GPS, zero clipping — confirming multi-vehicle cockpit alignment. |
+| 19 | `docs/screenshots/v13_09_mountain_switchback_road.png` | Karakoram Mountain Switchbacks Gameplay | **PASS** | Winding uphill mountain switchback road with steel cliffside guardrails, yellow hairpin chevron sign, alpine spruce pine forest, rocky Poly Haven PBR slopes, and newly unlocked blue EV at 44 FPS. |
+| 20 | `docs/screenshots/v13_10_android_driving_hud_854x393.png` | Android Landscape Driving HUD (`854×393`) | **PASS** | Zero overlaps across steering buttons, Gear/Speed/N2O cluster, `GAS`, `BRAKE`, `REV`, `DRIFT`, `N2O`, and top quick bar. |
+| 21 | `docs/screenshots/live_v13_lobby.png` | Live Vercel Production Deployment (`mobeen-drive-open-world.vercel.app`) | **PASS** | 0 console/page errors, 0 failed network requests, 56 vehicles in Garage, 120 progressive missions (only Mission 1 initially unlocked). |
 
 ---
 
-## 3. Runtime Telemetry Assertions
+## 2. Critical & Major Issues Caught & Fixed During Visual QA
 
-- **Unique 3D / PBR / HDRI / Audio Assets Loaded During QA Session:** `50` (`78` total requests)
-- **Failed Asset / Missing Texture HTTP Responses:** **`0`**
-- **Uncaught Console / Page Errors:** **`0`**
-- **Unit Test Suite (`tests/game-core.test.ts`):** **7 / 7 PASS** (asserts all 28 realistic vehicle GLBs exist, valid `glTF` headers, `> 1 MB` each, zero Kenney paths, 120 missions, 6 championships, cannon-es physics, coin economy)
-- **SQLite WAL + Auth + 2–6P Multiplayer Suite (`tests/multiplayer-integration.mjs`):** **8 / 8 PASS**
+1. **GAS-Moves-Backward & High-Speed Flip Physics Bugs (`VehiclePhysics.ts`):** Negated `RaycastVehicle` engine force (`fForce = -driveForce`) for `+Z` forward axis, added dedicated `reverse` pedal & Gear `R`, replaced finite ground box with infinite slope-aligned `CANNON.Plane()`, and fixed `applyForce(force, new CANNON.Vec3(0, 0, 0))` center-of-mass lever-arm torque.
+2. **Settings Modal WebGL Context Loss (`GameEngine.ts`):** `applySettings()` previously resized the WebGL drawing buffer and rebuilt chunks even when only switching steering modes. Guarded heavy GPU reconfiguration behind actual `graphics`/`resolutionScale` diffs so steering toggles preserve HDRI sky and WebGL context cleanly.
+3. **Open World Draw-Call & Frame-Time Bottleneck (`WorldStreaming.ts`):** Converted 124 individually cloned trees/streetlamps to 3 frustum-culled `InstancedMesh` batches (`computeBoundingSphere()`) and cached O(1) GLB bounding metrics (`glbMetricsCache`), cutting scene triangles from 1.2M+ down to mobile-friendly budgets and lifting Karakoram Switchbacks to 44 FPS.
+4. **Cockpit Framing, Gauge Occlusion & Rear-Seat Headrest Clearance (`CockpitInteriorBuilder.ts`, `CameraSystem.ts`):** Pulled `cockpitSocket` to ergonomic driver eye position (`pitch = -0.14`, `FOV = 78°`, `near = 0.05`), mounted live gauges and GPS cleanly forward of the binnacle, docked `.cockpit-look-bar` below the top header, and cleared the driver's headrest so rear-seat free-look is 100% unobstructed.
+5. **Returning-Player Preload Race (`App.tsx`):** Guarded `engine.setSceneMode('showroom')` after asset preload so it never overwrites an active `'driving'` session.
+6. **Mountain Fast-Travel Alignment (`biomes.ts`, `GameEngine.ts`):** Aligned `mountain_pass.spawnPoint` directly onto the Karakoram Switchbacks road centerline (`[-1078.5, -920, 2.27]`) and snapped the chase camera + HDRI sky immediately on `fastTravelToZone()`.
+7. **800×360 Compact Android Sidebar Fit (`styles.css`):** Tightened compact landscape padding and restored the `LVL 1 • 0/500 XP` chip so every lobby control fits unclipped at `800×360`.

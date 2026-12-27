@@ -10,6 +10,7 @@ import {
   MissionDef,
   PlayerProfile,
   RemoteVehiclePacket,
+  ShowroomCameraPreset,
   TelemetryData,
   TimeOfDay,
   VehicleCustomization,
@@ -81,10 +82,13 @@ export class GameEngine {
   private showroomTurntable = new THREE.Group();
   private showroomRig: BuiltVehicleRig | null = null;
   private showroomOrbitYaw = 0.65;
-  private showroomOrbitPitch = 0.24;
-  private showroomOrbitDist = 6.2;
+  private showroomOrbitPitch = 0.22;
+  private showroomOrbitDist = 5.8;
+  private showroomPreset: ShowroomCameraPreset = 'orbit';
   private showroomInspectInterior = false;
   private showroomAutoRotate = true;
+  private showroomLoading = false;
+  public onShowroomLoadingChange?: (loading: boolean, vehicleName: string) => void;
 
   // Driving Open-World Scene
   private worldScene: THREE.Scene;
@@ -98,8 +102,9 @@ export class GameEngine {
 
   // Input State (Keyboard + Touch + Tilt + Gamepad)
   private keys = new Set<string>();
-  private touchInput = { throttle: 0, brake: 0, steer: 0, handbrake: false, nitro: false };
+  private touchInput = { throttle: 0, brake: 0, reverse: 0, steer: 0, handbrake: false, nitro: false };
   private tiltSteer = 0;
+  private lastRawGamma = 0;
   private pendingShiftUp = false;
   private pendingShiftDown = false;
   private lastGear = 1;
@@ -188,72 +193,231 @@ export class GameEngine {
       this.worldScene.environment = this.assets.envMap;
       this.introRenderer.scene.environment = this.assets.envMap;
     }
+    // Hydrate all realistic city skyline, mountain switchbacks, petrol stations & ambient traffic now that GLBs are cached!
+    this.worldStreaming.rebuildLandmarks();
     // Upgrade intro cars with newly decoded Ferrari GLB
     this.introRenderer.spawnCinematicCars(this.assets);
   }
 
-  private setupShowroomEnvironment(): void {
-    const hemi = new THREE.HemisphereLight(0xcbd5e1, 0x0f172a, 0.9);
-    const key = new THREE.SpotLight(0xffffff, 55, 45, Math.PI / 4, 0.5, 1.2);
-    key.position.set(7, 10, 8);
-    key.castShadow = this.graphics.shadowsEnabled;
-    const fill = new THREE.SpotLight(0x38bdf8, 28, 35, Math.PI / 3, 0.6, 1.3);
-    fill.position.set(-8, 6, -6);
-    const accent = new THREE.PointLight(0xf59e0b, 14, 24);
-    accent.position.set(0, 6.5, 0);
-    this.showroomScene.add(hemi, key, fill, accent);
+  private createShowroomFloorTexture(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 512;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#101726';
+    ctx.fillRect(0, 0, 512, 512);
+    // Polished dark porcelain showroom tiles with subtle specular variation
+    const tile = 64;
+    for (let y = 0; y < 512; y += tile) {
+      for (let x = 0; x < 512; x += tile) {
+        const shade = ((x / tile + y / tile) % 2 === 0) ? '#151e30' : '#111827';
+        ctx.fillStyle = shade;
+        ctx.fillRect(x + 2, y + 2, tile - 4, tile - 4);
+      }
+    }
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i <= 512; i += tile) {
+      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 512); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(512, i); ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(9, 9);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
 
-    // Glossy polished showroom floor
+  private createShowroomBrandWallTexture(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 1024;
+    c.height = 384;
+    const ctx = c.getContext('2d')!;
+    const grad = ctx.createLinearGradient(0, 0, 1024, 384);
+    grad.addColorStop(0, '#0a1120');
+    grad.addColorStop(0.5, '#131d33');
+    grad.addColorStop(1, '#090f1d');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 1024, 384);
+
+    // Architectural accent stripes
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(0, 0, 1024, 8);
+    ctx.fillStyle = '#06b6d4';
+    ctx.fillRect(0, 376, 1024, 8);
+
+    // Subtle carbon diagonal grid
+    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+    ctx.lineWidth = 2;
+    for (let i = -384; i < 1400; i += 28) {
+      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + 384, 384); ctx.stroke();
+    }
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '900 70px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('MOBEEN DRIVE', 512, 162);
+    ctx.fillStyle = '#f59e0b';
+    ctx.font = '800 30px sans-serif';
+    ctx.fillText('OPEN WORLD  •  LUXURY PERFORMANCE SHOWROOM', 512, 224);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '700 20px sans-serif';
+    ctx.fillText('CREATED BY SARDAR MOBEEN  •  MOBEEN DIGITAL SOLUTIONS', 512, 294);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private setupShowroomEnvironment(): void {
+    this.showroomScene.background = new THREE.Color(0x090f1d);
+    this.showroomScene.fog = new THREE.FogExp2(0x090f1d, 0.016);
+
+    // Studio Dealership Multi-Point Lighting (crisp reflections, warm key, cool rim, overhead softboxes)
+    const hemi = new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 1.05);
+    const key = new THREE.SpotLight(0xfff7ed, 85, 55, Math.PI / 3.6, 0.45, 1.1);
+    key.position.set(7.5, 9.5, 8.5);
+    key.castShadow = this.graphics.shadowsEnabled;
+    key.shadow.mapSize.set(1024, 1024);
+
+    const rimLeft = new THREE.SpotLight(0x38bdf8, 52, 42, Math.PI / 3, 0.55, 1.2);
+    rimLeft.position.set(-9.5, 6.5, -7.5);
+    const rimRight = new THREE.SpotLight(0xf59e0b, 38, 42, Math.PI / 3, 0.55, 1.2);
+    rimRight.position.set(9.5, 5.5, -6.5);
+    const topLight = new THREE.PointLight(0xffffff, 26, 26);
+    topLight.position.set(0, 6.8, 0.5);
+    this.showroomScene.add(hemi, key, rimLeft, rimRight, topLight);
+
+    // 1. Reflective Polished Porcelain-Tiled Showroom Floor
+    const floorTex = this.createShowroomFloorTexture();
     const floor = new THREE.Mesh(
-      new THREE.CircleGeometry(28, 48),
+      new THREE.CircleGeometry(24, 64),
       new THREE.MeshPhysicalMaterial({
-        color: 0x0c111d,
-        metalness: 0.72,
-        roughness: 0.16,
+        color: 0xffffff,
+        map: floorTex,
+        metalness: 0.55,
+        roughness: 0.14,
         clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        envMapIntensity: 1.4,
       })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.showroomScene.add(floor);
 
-    // Metallic rotating turntable pedestal with illuminated gold trim ring
-    const pedestal = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.6, 3.9, 0.22, 48),
-      new THREE.MeshStandardMaterial({ color: 0x161c2a, metalness: 0.85, roughness: 0.22 })
-    );
-    pedestal.position.y = 0.11;
-    pedestal.receiveShadow = true;
-    this.showroomTurntable.add(pedestal);
+    // 2. Enclosed Modern Dealership Architecture (Curved Hall Walls + Glass Bays + Ceiling Truss)
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x111929, metalness: 0.55, roughness: 0.42, side: THREE.BackSide });
+    const wallDrum = new THREE.Mesh(new THREE.CylinderGeometry(19.5, 19.5, 9.2, 36, 1, true), wallMat);
+    wallDrum.position.y = 4.6;
+    this.showroomScene.add(wallDrum);
 
-    const goldRing = new THREE.Mesh(
-      new THREE.TorusGeometry(3.65, 0.055, 10, 64),
-      new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 1.5 })
+    // Ceiling dark architectural roof deck with skylight beams
+    const ceiling = new THREE.Mesh(
+      new THREE.CircleGeometry(19.6, 36),
+      new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.75, metalness: 0.35 })
     );
-    goldRing.rotation.x = Math.PI / 2;
-    goldRing.position.y = 0.23;
-    this.showroomTurntable.add(goldRing);
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.y = 9.0;
+    this.showroomScene.add(ceiling);
 
-    // Overhead studio light ring
-    const overhead = new THREE.Mesh(
-      new THREE.TorusGeometry(4.8, 0.08, 8, 48),
-      new THREE.MeshBasicMaterial({ color: 0xe2e8f0 })
+    // Illuminated Brand Feature Wall behind the vehicle
+    const brandWall = new THREE.Mesh(
+      new THREE.PlaneGeometry(13.5, 5.0),
+      new THREE.MeshBasicMaterial({ map: this.createShowroomBrandWallTexture() })
     );
-    overhead.rotation.x = Math.PI / 2;
-    overhead.position.y = 5.4;
-    this.showroomScene.add(overhead);
+    brandWall.position.set(0, 3.3, -13.2);
+    this.showroomScene.add(brandWall);
 
-    // Curved futuristic garage backdrop pillars
-    const pillarGeo = new THREE.BoxGeometry(0.6, 7, 0.6);
-    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.35 });
+    // Secondary Side Architectural Glass Windows & Glowing Vertical Light Columns
+    const pillarGeo = new THREE.BoxGeometry(0.65, 9.0, 0.75);
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.75, roughness: 0.28 });
+    const stripMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const warmStripMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
+      const px = Math.cos(a) * 15.8;
+      const pz = Math.sin(a) * 15.8;
       const p = new THREE.Mesh(pillarGeo, pillarMat);
-      p.position.set(Math.cos(a) * 14, 3.5, Math.sin(a) * 14);
+      p.position.set(px, 4.5, pz);
+      p.lookAt(0, 4.5, 0);
       this.showroomScene.add(p);
+
+      // Vertical LED light strip inset on each column
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.12, 7.6, 0.12), i % 2 === 0 ? stripMat : warmStripMat);
+      led.position.set(Math.cos(a) * 15.35, 4.5, Math.sin(a) * 15.35);
+      this.showroomScene.add(led);
+    }
+
+    // 3. Overhead Suspended Automotive Studio LED Softboxes (gives photorealistic paint highlights!)
+    const softboxMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.85, roughness: 0.22 });
+    const softboxPositions: Array<[number, number, number, number]> = [
+      [0, 6.2, 0, 0],
+      [-4.2, 5.9, 1.5, 0.15],
+      [4.2, 5.9, -1.5, -0.15],
+    ];
+    for (const [sx, sy, sz, rz] of softboxPositions) {
+      const boxGroup = new THREE.Group();
+      boxGroup.position.set(sx, sy, sz);
+      boxGroup.rotation.z = rz;
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.14, 6.8), frameMat);
+      const panel = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 6.5), softboxMat);
+      panel.rotation.x = Math.PI / 2;
+      panel.position.y = -0.075;
+      boxGroup.add(housing, panel);
+      this.showroomScene.add(boxGroup);
+    }
+
+    // 4. Multi-Tier Illuminated Titanium Rotating Turntable Display Platform
+    const basePlinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(4.15, 4.45, 0.14, 64),
+      new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.82, roughness: 0.25 })
+    );
+    basePlinth.position.y = 0.07;
+    basePlinth.receiveShadow = true;
+    this.showroomTurntable.add(basePlinth);
+
+    const topDeck = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.65, 3.85, 0.14, 64),
+      new THREE.MeshPhysicalMaterial({ color: 0x1e293b, metalness: 0.86, roughness: 0.18, clearcoat: 0.9 })
+    );
+    topDeck.position.y = 0.20;
+    topDeck.receiveShadow = true;
+    this.showroomTurntable.add(topDeck);
+
+    const goldRing = new THREE.Mesh(
+      new THREE.TorusGeometry(3.72, 0.048, 12, 72),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 1.8 })
+    );
+    goldRing.rotation.x = Math.PI / 2;
+    goldRing.position.y = 0.27;
+    this.showroomTurntable.add(goldRing);
+
+    const cyanOuterRing = new THREE.Mesh(
+      new THREE.TorusGeometry(4.32, 0.032, 10, 72),
+      new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x06b6d4, emissiveIntensity: 1.4 })
+    );
+    cyanOuterRing.rotation.x = Math.PI / 2;
+    cyanOuterRing.position.y = 0.06;
+    this.showroomTurntable.add(cyanOuterRing);
+
+    // 5. Dealership Perimeter Bollard Stanchions & Display Platforms
+    const stanchionMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.92, roughness: 0.16 });
+    const postGeo = new THREE.CylinderGeometry(0.035, 0.045, 0.92, 10);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.35;
+      const post = new THREE.Mesh(postGeo, stanchionMat);
+      post.position.set(Math.cos(a) * 5.6, 0.46, Math.sin(a) * 5.6);
+      this.showroomScene.add(post);
     }
 
     this.showroomScene.add(this.showroomTurntable);
+  }
+
+  public getSceneMode(): EngineSceneMode {
+    return this.mode;
   }
 
   public setSceneMode(mode: EngineSceneMode): void {
@@ -261,6 +425,10 @@ export class GameEngine {
     this.paused = false;
     if (mode === 'intro') {
       this.introRenderer.elapsed = 0;
+    }
+    if (mode === 'showroom') {
+      this.camera.near = this.showroomInspectInterior ? 0.05 : 0.15;
+      this.camera.updateProjectionMatrix();
     }
     if (mode !== 'driving') {
       this.audio.updateDrivingAudio(0, 0, false, 0, 'clear', false);
@@ -273,17 +441,50 @@ export class GameEngine {
   }
 
   public applySettings(settings: GameSettings): void {
+    const prev = this.settings;
+    const graphicsChanged =
+      !prev ||
+      prev.graphics !== settings.graphics ||
+      Math.abs((prev.resolutionScale || 1) - (settings.resolutionScale || 1)) > 0.001;
+    const cameraModeChanged = !prev || prev.cameraMode !== settings.cameraMode;
+
     this.settings = settings;
-    this.graphics = GRAPHICS_CONFIGS[settings.graphics];
-    const dpr = Math.min(window.devicePixelRatio || 1, this.graphics.pixelRatioCap) * (settings.resolutionScale || 1.0);
-    this.renderer.setPixelRatio(Math.max(0.5, Math.min(2.2, dpr)));
-    this.renderer.shadowMap.enabled = this.graphics.shadowsEnabled;
-    this.camera.far = this.graphics.drawDistance;
-    this.camera.updateProjectionMatrix();
-    this.worldStreaming.setGraphicsConfig(this.graphics);
-    this.weatherSystem.setConfig(this.graphics);
     this.audio.applySettings(settings);
-    this.cameraSystem.setMode(settings.cameraMode);
+
+    if (graphicsChanged) {
+      this.graphics = GRAPHICS_CONFIGS[settings.graphics];
+      const dpr = Math.min(window.devicePixelRatio || 1, this.graphics.pixelRatioCap) * (settings.resolutionScale || 1.0);
+      this.renderer.setPixelRatio(Math.max(0.5, Math.min(2.2, dpr)));
+      this.renderer.shadowMap.enabled = this.graphics.shadowsEnabled;
+      this.camera.far = this.graphics.drawDistance;
+      this.camera.updateProjectionMatrix();
+      this.worldStreaming.setGraphicsConfig(this.graphics);
+      this.weatherSystem.setConfig(this.graphics);
+      this.setWeatherAndTime(this.weatherSystem.weather, this.weatherSystem.timeOfDay);
+    }
+
+    if (cameraModeChanged) {
+      this.cameraSystem.setMode(settings.cameraMode);
+    }
+  }
+
+  public async switchDrivingVehicle(vehicleId: string): Promise<void> {
+    if (this.mode !== 'driving' || !this.physics) return;
+    const spec = getVehicleById(vehicleId);
+    if (!this.assets.getCachedGLB(spec.glbPath)) {
+      await this.assets.loadGLB(spec.glbPath);
+    }
+    const cust = getDefaultCustomization(spec);
+    const driver = getDriverById('sardar_mobeen');
+    if (this.playerRig) {
+      this.worldScene.remove(this.playerRig.root);
+      this.playerRig.dispose();
+    }
+    this.activeVehicleId = spec.id;
+    this.activeVehicleColor = cust.color;
+    this.playerRig = buildVehicleRig(spec, cust, this.assets, driver, true);
+    this.playerRig.setCockpitMode(this.cameraSystem.mode === 'cockpit');
+    this.worldScene.add(this.playerRig.root);
   }
 
   private showroomRequestSeq = 0;
@@ -301,23 +502,67 @@ export class GameEngine {
         this.showroomRig.dispose();
       }
       const rig = buildVehicleRig(spec, customization, this.assets, driver, true);
-      rig.root.position.set(0, spec.dimensions.groundClearance + 0.42, 0);
+      rig.root.position.set(0, spec.dimensions.groundClearance + 0.44, 0);
       rig.setLightsState(true, false, false, false);
+      rig.setCockpitMode(this.showroomInspectInterior);
       this.showroomTurntable.add(rig.root);
       this.showroomRig = rig;
     };
 
     if (this.assets.getCachedGLB(spec.glbPath)) {
+      this.showroomLoading = false;
+      this.onShowroomLoadingChange?.(false, spec.name);
       mountRig();
     } else {
-      mountRig(); // Mount immediate preview while streaming GLB from local bundle
-      void this.assets.loadGLB(spec.glbPath).then(() => mountRig());
+      this.showroomLoading = true;
+      this.onShowroomLoadingChange?.(true, spec.name);
+      void this.assets.loadGLB(spec.glbPath).then(() => {
+        if (reqId !== this.showroomRequestSeq) return;
+        this.showroomLoading = false;
+        this.onShowroomLoadingChange?.(false, spec.name);
+        mountRig();
+      });
     }
   }
 
+  public setShowroomCameraPreset(preset: ShowroomCameraPreset): void {
+    this.showroomPreset = preset;
+    const isInterior = preset === 'interior';
+    this.showroomInspectInterior = isInterior;
+    this.showroomAutoRotate = preset === 'orbit';
+    this.showroomRig?.setCockpitMode(isInterior);
+    this.camera.near = isInterior ? 0.05 : 0.15;
+    this.camera.updateProjectionMatrix();
+
+    if (preset === 'front') {
+      this.showroomOrbitYaw = 0.25;
+      this.showroomOrbitPitch = 0.16;
+      this.showroomOrbitDist = 5.2;
+    } else if (preset === 'rear') {
+      this.showroomOrbitYaw = Math.PI + 0.28;
+      this.showroomOrbitPitch = 0.18;
+      this.showroomOrbitDist = 5.4;
+    } else if (preset === 'side') {
+      this.showroomOrbitYaw = Math.PI / 2;
+      this.showroomOrbitPitch = 0.12;
+      this.showroomOrbitDist = 5.8;
+    } else if (preset === 'orbit') {
+      this.showroomOrbitPitch = 0.22;
+      this.showroomOrbitDist = 5.8;
+    }
+  }
+
+  public zoomShowroom(delta: number): void {
+    if (this.showroomInspectInterior) return;
+    this.showroomOrbitDist = Math.max(3.5, Math.min(10.5, this.showroomOrbitDist + delta));
+  }
+
   public setShowroomInspectInterior(inspect: boolean): void {
-    this.showroomInspectInterior = inspect;
-    this.showroomAutoRotate = !inspect;
+    this.setShowroomCameraPreset(inspect ? 'interior' : 'orbit');
+  }
+
+  public calibrateTilt(): number {
+    return this.lastRawGamma;
   }
 
   public revShowroomEngine(): void {
@@ -433,8 +678,17 @@ export class GameEngine {
     const z = getZoneById(zoneId);
     const [x, zCoord, h] = z.spawnPoint;
     this.physics.resetAt(x, zCoord, h);
-    this.weatherSystem.setWeather(z.defaultWeather);
+    this.setWeatherAndTime(z.defaultWeather, this.weatherSystem.timeOfDay);
     this.worldStreaming.update(x, zCoord, 0);
+    const bp = this.physics.chassisBody.position;
+    const bq = this.physics.chassisBody.quaternion;
+    const pos = new THREE.Vector3(bp.x, bp.y, bp.z);
+    const quat = new THREE.Quaternion(bq.x, bq.y, bq.z, bq.w);
+    if (this.playerRig) {
+      this.playerRig.chassisVisual.position.copy(pos);
+      this.playerRig.chassisVisual.quaternion.copy(quat);
+    }
+    this.cameraSystem.snapToVehicle(this.camera, pos, quat);
   }
 
   public resetVehicle(): void {
@@ -538,18 +792,20 @@ export class GameEngine {
   private sampleInput(): VehicleInput {
     let throttle = this.touchInput.throttle;
     let brake = this.touchInput.brake;
+    let reverse = this.touchInput.reverse;
     let steer = this.touchInput.steer;
     let handbrake = this.touchInput.handbrake;
     let nitro = this.touchInput.nitro;
 
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) throttle = 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) brake = 1;
+    if (this.keys.has('KeyX')) reverse = 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer += 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer -= 1;
     if (this.keys.has('Space')) handbrake = true;
     if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('KeyN')) nitro = true;
 
-    if (this.settings.controlScheme === 'tilt' && Math.abs(this.tiltSteer) > 0.04) {
+    if (this.settings.controlScheme === 'tilt' && Math.abs(this.tiltSteer) > 0.03) {
       steer += this.tiltSteer;
     }
 
@@ -572,6 +828,7 @@ export class GameEngine {
     return {
       throttle: Math.max(0, Math.min(1, throttle)),
       brake: Math.max(0, Math.min(1, brake)),
+      reverse: Math.max(0, Math.min(1, reverse)),
       steer: Math.max(-1, Math.min(1, steer * this.settings.steeringSensitivity)),
       handbrake,
       nitro,
@@ -606,21 +863,26 @@ export class GameEngine {
 
     if (this.mode === 'showroom') {
       if (this.showroomAutoRotate && !this.pointerDown) {
-        this.showroomOrbitYaw += dt * 0.28;
+        this.showroomOrbitYaw += dt * 0.24;
       }
       if (this.showroomInspectInterior && this.showroomRig) {
-        const target = new THREE.Vector3(0, 1.15, 0.15);
-        this.camera.position.lerp(new THREE.Vector3(-0.35, 1.38, -0.35), Math.min(1, dt * 6));
-        this.camera.lookAt(target.x, target.y, target.z + 2.5);
+        this.showroomRig.setCockpitMode(true);
+        this.showroomRig.updateCockpit(0, 950, 8000, 0, 100, Math.sin(now * 0.0012) * 0.14, 'Luxury Showroom', this.settings.unit);
+        this.showroomRig.root.updateMatrixWorld(true);
+        const eye = new THREE.Vector3();
+        this.showroomRig.cockpitSocket.getWorldPosition(eye);
+        this.camera.position.lerp(eye, Math.min(1, dt * 8));
+        this.camera.lookAt(eye.x - 0.15, eye.y - 0.12, eye.z + 2.5);
       } else {
+        if (this.showroomRig) this.showroomRig.setCockpitMode(false);
         const horiz = Math.cos(this.showroomOrbitPitch) * this.showroomOrbitDist;
         const desired = new THREE.Vector3(
           Math.sin(this.showroomOrbitYaw) * horiz,
-          Math.sin(this.showroomOrbitPitch) * this.showroomOrbitDist + 0.9,
+          Math.sin(this.showroomOrbitPitch) * this.showroomOrbitDist + 0.95,
           Math.cos(this.showroomOrbitYaw) * horiz
         );
         this.camera.position.lerp(desired, Math.min(1, dt * 8));
-        this.camera.lookAt(0, 0.95, 0);
+        this.camera.lookAt(0, 0.92, 0);
       }
       this.renderer.render(this.showroomScene, this.camera);
       return;
@@ -632,7 +894,7 @@ export class GameEngine {
       const canDrive = !this.raceManager.state.active || this.raceManager.state.phase === 'racing';
       const input: VehicleInput = canDrive
         ? this.sampleInput()
-        : { throttle: 0, brake: 1, steer: 0, handbrake: true, nitro: false };
+        : { throttle: 0, brake: 1, reverse: 0, steer: 0, handbrake: true, nitro: false };
 
       const snap = this.physics.step(dt, input, this.weatherSystem.weather, this.settings.transmission);
 
@@ -652,9 +914,18 @@ export class GameEngine {
         }
       }
 
-      if (this.playerRig.steeringWheel) {
-        this.playerRig.steeringWheel.rotation.z = snap.steeringAngle * 2.4;
-      }
+      const zoneNow = getZoneAtPosition(carPos.x, carPos.z);
+      // Animate 3D steering wheel, IK driver arms/hands gripping wheel, and live RPM/Speed/Gear/GPS gauges
+      this.playerRig.updateCockpit(
+        snap.speedKmh,
+        snap.rpm,
+        snap.maxRpm,
+        snap.gear,
+        snap.nitro,
+        snap.steeringAngle,
+        zoneNow.name,
+        this.settings.unit
+      );
 
       const nightFactor = this.weatherSystem.getNightFactor();
       const headlightsOn = nightFactor > 0.3 || this.weatherSystem.weather === 'fog' || this.weatherSystem.weather === 'storm';
@@ -745,7 +1016,6 @@ export class GameEngine {
       this.telemetryTimer += dt;
       if (this.telemetryTimer >= 0.066) {
         this.telemetryTimer = 0;
-        const zone = getZoneAtPosition(carPos.x, carPos.z);
         const headingRad = Math.atan2(carForward.x, carForward.z);
         this.onTelemetry?.({
           speedKmh: Math.round(snap.speedKmh),
@@ -758,7 +1028,7 @@ export class GameEngine {
           driftScoreTotal: this.raceManager.state.driftScoreTotal,
           damagePercent: Math.round(snap.damagePercent),
           surface: snap.surface,
-          zoneName: zone.name,
+          zoneName: zoneNow.name,
           position: [carPos.x, carPos.y, carPos.z],
           headingRad,
           fps: this.currentFps,
@@ -806,6 +1076,9 @@ export class GameEngine {
     if (e.code === 'KeyR' && this.mode === 'driving') this.resetVehicle();
     if (e.code === 'KeyE' && this.mode === 'driving') this.pendingShiftUp = true;
     if (e.code === 'KeyQ' && this.mode === 'driving') this.pendingShiftDown = true;
+    if (e.code === 'KeyV' && this.mode === 'driving' && this.cameraSystem.mode === 'cockpit') {
+      this.cameraSystem.resetCockpitLook();
+    }
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {
@@ -813,9 +1086,14 @@ export class GameEngine {
   };
 
   private onDeviceOrientation = (e: DeviceOrientationEvent): void => {
+    // Support Android landscape orientation (beta is left/right tilt in landscape, gamma in portrait)
+    const isLandscape = window.innerWidth > window.innerHeight;
+    const rawTilt = isLandscape ? (e.beta ?? 0) : (e.gamma ?? 0);
+    this.lastRawGamma = rawTilt;
     if (this.settings.controlScheme !== 'tilt') return;
-    const gamma = e.gamma ?? 0;
-    this.tiltSteer = Math.max(-1, Math.min(1, -gamma / 32));
+    const adjusted = rawTilt - (this.settings.tiltCalibrationOffset || 0);
+    const sens = this.settings.tiltSensitivity || 1.0;
+    this.tiltSteer = Math.max(-1, Math.min(1, (-adjusted / 30) * sens));
   };
 
   private onPointerDown = (e: PointerEvent): void => {
@@ -833,8 +1111,11 @@ export class GameEngine {
     this.lastPointerY = e.clientY;
 
     if (this.mode === 'showroom' && !this.showroomInspectInterior) {
+      this.showroomAutoRotate = false;
       this.showroomOrbitYaw -= dx * 0.008;
       this.showroomOrbitPitch = Math.max(0.06, Math.min(1.05, this.showroomOrbitPitch + dy * 0.005));
+    } else if (this.mode === 'driving' && this.cameraSystem.mode === 'cockpit') {
+      this.cameraSystem.adjustCockpitLook(dx, dy, this.settings.cameraSensitivity || 1.0);
     } else if (this.mode === 'driving' && this.cameraSystem.mode === 'free') {
       this.cameraSystem.adjustFreeOrbit(dx, dy);
     }
@@ -846,7 +1127,7 @@ export class GameEngine {
 
   private onWheel = (e: WheelEvent): void => {
     if (this.mode === 'showroom' && !this.showroomInspectInterior) {
-      this.showroomOrbitDist = Math.max(3.6, Math.min(11.5, this.showroomOrbitDist + e.deltaY * 0.004));
+      this.showroomOrbitDist = Math.max(3.5, Math.min(10.5, this.showroomOrbitDist + e.deltaY * 0.004));
     } else if (this.mode === 'driving' && this.cameraSystem.mode === 'free') {
       this.cameraSystem.adjustFreeOrbit(0, 0, e.deltaY);
     }

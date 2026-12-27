@@ -2,6 +2,8 @@ import React, { useRef, useState } from 'react';
 import {
   Camera,
   CloudRain,
+  Compass,
+  Eye,
   Flame,
   Map,
   Pause,
@@ -23,6 +25,8 @@ interface Props {
   paused: boolean;
   onTogglePause: () => void;
   onCycleCamera: () => void;
+  onCockpitLookPreset: (yawRad: number) => void;
+  onCalibrateTilt: () => void;
   onOpenWorldMap: () => void;
   onOpenSettings: () => void;
   onResetCar: () => void;
@@ -30,7 +34,9 @@ interface Props {
   onExitToLobby: () => void;
   onRetryRace: () => void;
   onChangeWeatherTime: (w: WeatherType, t: TimeOfDay) => void;
-  onTouchInput: (patch: Partial<{ throttle: number; brake: number; steer: number; handbrake: boolean; nitro: boolean }>) => void;
+  onTouchInput: (
+    patch: Partial<{ throttle: number; brake: number; reverse: number; steer: number; handbrake: boolean; nitro: boolean }>
+  ) => void;
   onShift: (dir: 'up' | 'down') => void;
 }
 
@@ -46,6 +52,8 @@ export const DrivingHUD: React.FC<Props> = ({
   paused,
   onTogglePause,
   onCycleCamera,
+  onCockpitLookPreset,
+  onCalibrateTilt,
   onOpenWorldMap,
   onOpenSettings,
   onResetCar,
@@ -68,8 +76,9 @@ export const DrivingHUD: React.FC<Props> = ({
   const handleWheelMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.buttons === 0 && e.pointerType === 'mouse') return;
     const dx = e.clientX - wheelCenter.current[0];
-    const norm = Math.max(-1, Math.min(1, -dx / 55));
-    setWheelAngle(-norm * 110);
+    // Drag left => positive steer (+1 = turn left), wheel rotates counter-clockwise
+    const norm = Math.max(-1, Math.min(1, (-dx / 54) * (settings.steeringSensitivity || 1)));
+    setWheelAngle(-norm * 120);
     onTouchInput({ steer: norm });
   };
 
@@ -106,25 +115,39 @@ export const DrivingHUD: React.FC<Props> = ({
 
         <div className="hud-quick-btns">
           <button id="hud-btn-cam" className="hud-icon-btn" onClick={onCycleCamera} title="Switch Camera (C)">
-            <Camera size={16} /> <span>{CAMERA_MODE_LABELS[telemetry.cameraMode]}</span>
+            <Camera size={15} /> <span>{CAMERA_MODE_LABELS[telemetry.cameraMode]}</span>
           </button>
           <button className="hud-icon-btn" onClick={() => setShowEnvMenu((s) => !s)} title="Weather & Time">
-            <CloudRain size={16} />
+            <CloudRain size={15} />
           </button>
           <button className="hud-icon-btn" onClick={onOpenWorldMap} title="World Map">
-            <Map size={16} />
+            <Map size={15} />
           </button>
           <button className="hud-icon-btn" onClick={onHorn} title="Horn (H)">
-            <Volume2 size={16} />
+            <Volume2 size={15} />
           </button>
           <button className="hud-icon-btn" onClick={onResetCar} title="Reset Car (R)">
-            <RotateCcw size={16} />
+            <RotateCcw size={15} />
+          </button>
+          <button id="hud-btn-settings" className="hud-icon-btn" onClick={onOpenSettings} title="Driving Settings">
+            <Settings size={15} />
           </button>
           <button id="hud-btn-pause" className="hud-icon-btn" onClick={onTogglePause} title="Pause">
-            <Pause size={16} />
+            <Pause size={15} />
           </button>
         </div>
       </div>
+
+      {/* Cockpit Free-Look Quick Bar when in Cockpit Interior Camera */}
+      {telemetry.cameraMode === 'cockpit' && (
+        <div className="cockpit-look-bar glass-panel">
+          <Eye size={13} className="text-amber" />
+          <button className="cam-pill" onClick={() => onCockpitLookPreset(1.05)}>LOOK LEFT</button>
+          <button className="cam-pill active" onClick={() => onCockpitLookPreset(0)}>ROAD AHEAD</button>
+          <button className="cam-pill" onClick={() => onCockpitLookPreset(-1.05)}>LOOK RIGHT</button>
+          <button className="cam-pill" onClick={() => onCockpitLookPreset(-2.15)}>REAR SEATS</button>
+        </div>
+      )}
 
       {/* Quick Weather & Time Picker */}
       {showEnvMenu && (
@@ -149,9 +172,9 @@ export const DrivingHUD: React.FC<Props> = ({
       {/* Wrong-Way Alert & Recovery */}
       {(telemetry.wrongWay || raceState.wrongWay) && (
         <div className="drift-banner" style={{ background: 'rgba(239,68,68,0.95)', color: '#fff', pointerEvents: 'auto' }}>
-          <span>⚠ WRONG WAY! </span>
+          <span>⚠ WRONG WAY!</span>
           <button className="btn btn-sm btn-outline" onClick={onResetCar} style={{ marginLeft: 8 }}>
-            RECOVER TO TRACK (R)
+            RECOVER (R)
           </button>
         </div>
       )}
@@ -178,10 +201,11 @@ export const DrivingHUD: React.FC<Props> = ({
         className="hud-bottom"
         style={{ flexDirection: settings.controlLayout === 'left_handed' ? 'row-reverse' : 'row' }}
       >
-        {/* Left: Touch Steering Controls */}
+        {/* Left: Independent Steering Mode (Steering Wheel / Tilt Gyro / Touch Arrows) */}
         <div className="hud-steer-zone">
           {settings.controlScheme === 'wheel' ? (
             <div
+              id="hud-steering-wheel"
               className="touch-wheel"
               style={{ transform: `rotate(${wheelAngle}deg)` }}
               onPointerDown={(e) => {
@@ -194,25 +218,40 @@ export const DrivingHUD: React.FC<Props> = ({
               onPointerUp={() => { setWheelAngle(0); onTouchInput({ steer: 0 }); }}
               onPointerCancel={() => { setWheelAngle(0); onTouchInput({ steer: 0 }); }}
             >
+              <div className="wheel-top-marker" />
               <div className="wheel-spoke" />
+              <div className="wheel-spoke-vert" />
+              <div className="wheel-hub">MD</div>
             </div>
           ) : settings.controlScheme === 'tilt' ? (
-            <div className="tilt-badge glass-panel">TILT STEERING ACTIVE</div>
+            <div className="tilt-panel glass-panel">
+              <div className="row-gap">
+                <Compass size={14} className="text-cyan" />
+                <span>GYRO TILT ACTIVE</span>
+              </div>
+              <button className="btn btn-sm btn-outline mt-6" onClick={onCalibrateTilt}>
+                CALIBRATE CENTER
+              </button>
+            </div>
           ) : (
             <div className="touch-steer-pair">
               <button
-                className="touch-btn"
+                id="hud-steer-left"
+                className="touch-btn steer-btn"
                 onPointerDown={() => onTouchInput({ steer: 1 })}
                 onPointerUp={() => onTouchInput({ steer: 0 })}
                 onPointerLeave={() => onTouchInput({ steer: 0 })}
+                onPointerCancel={() => onTouchInput({ steer: 0 })}
               >
                 ◀
               </button>
               <button
-                className="touch-btn"
+                id="hud-steer-right"
+                className="touch-btn steer-btn"
                 onPointerDown={() => onTouchInput({ steer: -1 })}
                 onPointerUp={() => onTouchInput({ steer: 0 })}
                 onPointerLeave={() => onTouchInput({ steer: 0 })}
+                onPointerCancel={() => onTouchInput({ steer: 0 })}
               >
                 ▶
               </button>
@@ -220,61 +259,81 @@ export const DrivingHUD: React.FC<Props> = ({
           )}
         </div>
 
-        {/* Center-Right: Digital Tachometer, Gear, Speed & Nitro */}
+        {/* Center: Compact Digital Tachometer, Gear (R/N/1-6), Speed & Nitro */}
         <div className="hud-cluster glass-panel">
           <div className="rpm-bar-track">
             <div className="rpm-bar-fill" style={{ width: `${rpmPct}%`, background: rpmPct > 84 ? '#ef4444' : '#f59e0b' }} />
           </div>
           <div className="cluster-main">
-            <div className="gear-box">{gearLabel}</div>
+            <div id="hud-gear-box" className={`gear-box ${telemetry.gear === -1 ? 'rev' : ''}`}>{gearLabel}</div>
             <div className="speed-readout">
-              <strong>{displaySpeed}</strong>
+              <strong id="hud-speed-val">{displaySpeed}</strong>
               <span>{settings.unit}</span>
             </div>
             <div className="nitro-meter">
-              <Flame size={14} className="text-cyan" />
+              <Flame size={13} className="text-cyan" />
               <div className="nitro-track"><div className="nitro-fill" style={{ height: `${telemetry.nitro}%` }} /></div>
             </div>
           </div>
           {settings.transmission === 'manual' && (
             <div className="manual-shift-row">
-              <button className="btn btn-sm btn-outline" onClick={() => onShift('down')}>GEAR - (Q)</button>
-              <button className="btn btn-sm btn-outline" onClick={() => onShift('up')}>GEAR + (E)</button>
+              <button className="btn btn-sm btn-outline" onClick={() => onShift('down')}>G-</button>
+              <button className="btn btn-sm btn-outline" onClick={() => onShift('up')}>G+</button>
             </div>
           )}
         </div>
 
-        {/* Right: Pedals (Brake/Rev, Handbrake, Nitro, Gas) */}
+        {/* Right: Complete Pedal Cluster (N2O, DRIFT/HB, REV, BRAKE, GAS) */}
         <div className="hud-pedals">
+          <div className="pedal-aux-col">
+            <button
+              id="hud-btn-nitro"
+              className="touch-btn nitro-btn"
+              onPointerDown={() => onTouchInput({ nitro: true })}
+              onPointerUp={() => onTouchInput({ nitro: false })}
+              onPointerLeave={() => onTouchInput({ nitro: false })}
+              onPointerCancel={() => onTouchInput({ nitro: false })}
+            >
+              N2O
+            </button>
+            <button
+              id="hud-btn-drift"
+              className="touch-btn drift-btn"
+              onPointerDown={() => onTouchInput({ handbrake: true })}
+              onPointerUp={() => onTouchInput({ handbrake: false })}
+              onPointerLeave={() => onTouchInput({ handbrake: false })}
+              onPointerCancel={() => onTouchInput({ handbrake: false })}
+            >
+              DRIFT
+            </button>
+          </div>
           <button
-            className="touch-btn nitro-btn"
-            onPointerDown={() => onTouchInput({ nitro: true })}
-            onPointerUp={() => onTouchInput({ nitro: false })}
-            onPointerLeave={() => onTouchInput({ nitro: false })}
+            id="hud-btn-reverse"
+            className="touch-btn rev-btn"
+            onPointerDown={() => onTouchInput({ reverse: 1 })}
+            onPointerUp={() => onTouchInput({ reverse: 0 })}
+            onPointerLeave={() => onTouchInput({ reverse: 0 })}
+            onPointerCancel={() => onTouchInput({ reverse: 0 })}
           >
-            N2O
+            REV
           </button>
           <button
-            className="touch-btn drift-btn"
-            onPointerDown={() => onTouchInput({ handbrake: true })}
-            onPointerUp={() => onTouchInput({ handbrake: false })}
-            onPointerLeave={() => onTouchInput({ handbrake: false })}
-          >
-            DRIFT
-          </button>
-          <button
+            id="hud-btn-brake"
             className="touch-btn brake-btn"
             onPointerDown={() => onTouchInput({ brake: 1 })}
             onPointerUp={() => onTouchInput({ brake: 0 })}
             onPointerLeave={() => onTouchInput({ brake: 0 })}
+            onPointerCancel={() => onTouchInput({ brake: 0 })}
           >
             BRAKE
           </button>
           <button
+            id="hud-btn-gas"
             className="touch-btn gas-btn"
             onPointerDown={() => onTouchInput({ throttle: 1 })}
             onPointerUp={() => onTouchInput({ throttle: 0 })}
             onPointerLeave={() => onTouchInput({ throttle: 0 })}
+            onPointerCancel={() => onTouchInput({ throttle: 0 })}
           >
             GAS
           </button>
@@ -329,7 +388,7 @@ export const DrivingHUD: React.FC<Props> = ({
                     <div key={st.id} className={`standing-row ${st.isLocal ? 'me' : ''}`}>
                       <span>#{st.position} {st.name}</span>
                       <span>{st.vehicleName}</span>
-                      <strong>{st.finished && st.finishTimeSec ? `${st.finishTimeSec.toFixed(2)}s` : 'DNF / Racing'}</strong>
+                      <strong>{st.finished && st.finishTimeSec ? `${st.finishTimeSec.toFixed(2)}s` : 'Racing'}</strong>
                     </div>
                   ))}
                 </div>

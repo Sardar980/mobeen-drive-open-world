@@ -13,12 +13,20 @@ import {
 interface Props {
   settings: GameSettings;
   onChange: (patch: Partial<GameSettings>) => void;
+  onCalibrateTilt: () => void;
   onReplayIntro: () => void;
   onLogout: () => void;
   onClose: () => void;
 }
 
-export const SettingsModal: React.FC<Props> = ({ settings, onChange, onReplayIntro, onLogout, onClose }) => {
+export const SettingsModal: React.FC<Props> = ({
+  settings,
+  onChange,
+  onCalibrateTilt,
+  onReplayIntro,
+  onLogout,
+  onClose,
+}) => {
   const hw = detectHardwareCapabilities();
 
   return (
@@ -168,12 +176,35 @@ export const SettingsModal: React.FC<Props> = ({ settings, onChange, onReplayInt
               <input
                 type="range"
                 min={0.6}
-                max={1.5}
+                max={1.6}
                 step={0.05}
                 value={settings.steeringSensitivity}
                 onChange={(e) => onChange({ steeringSensitivity: parseFloat(e.target.value) })}
               />
               <strong>{settings.steeringSensitivity.toFixed(2)}x</strong>
+            </div>
+            <div className="slider-row">
+              <span>TILT / GYRO SENSITIVITY</span>
+              <input
+                type="range"
+                min={0.5}
+                max={2.0}
+                step={0.05}
+                value={settings.tiltSensitivity ?? 1.0}
+                onChange={(e) => onChange({ tiltSensitivity: parseFloat(e.target.value) })}
+              />
+              <strong>{(settings.tiltSensitivity ?? 1.0).toFixed(2)}x</strong>
+            </div>
+            <div className="row-gap mt-6">
+              <button className="btn btn-sm btn-outline" onClick={onCalibrateTilt}>
+                CALIBRATE TILT CENTER ({(settings.tiltCalibrationOffset ?? 0).toFixed(1)}°)
+              </button>
+              <button
+                className="btn btn-sm btn-ghost"
+                onClick={() => onChange({ tiltCalibrationOffset: 0 })}
+              >
+                RESET ZERO
+              </button>
             </div>
             <div className="slider-row">
               <span>CAMERA SENSITIVITY</span>

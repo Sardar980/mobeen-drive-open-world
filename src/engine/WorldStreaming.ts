@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   CHUNK_SIZE,
+  getMountainSwitchbackX,
   getRoadFactor,
   getZoneAtPosition,
   sampleTerrainHeight,
@@ -15,6 +16,14 @@ interface LoadedChunk {
   cz: number;
   group: THREE.Group;
   disposables: Array<{ dispose: () => void }>;
+}
+
+interface TrafficCar {
+  mesh: THREE.Object3D;
+  laneX: number;
+  z: number;
+  speedMs: number;
+  dir: 1 | -1;
 }
 
 interface ExtractedInstancedAsset {
@@ -96,8 +105,9 @@ export class WorldStreamingManager {
   private billboardMat: THREE.MeshStandardMaterial;
   private rampMat: THREE.MeshStandardMaterial;
 
-  // Extracted GPU-instanced realistic CC0 GLB props
+  // Extracted GPU-instanced realistic CC0 GLB props & cached bounding-box metrics
   private instancedCache = new Map<string, ExtractedInstancedAsset>();
+  private glbMetricsCache = new Map<string, { rawHeight: number; center: THREE.Vector3; minY: number }>();
 
   // Animated water shader mesh
   private waterMesh: THREE.Mesh;
@@ -111,6 +121,8 @@ export class WorldStreamingManager {
 
   private assets: AssetManager;
   private config: GraphicsConfig;
+  private landmarkGroup: THREE.Group | null = null;
+  private trafficCars: TrafficCar[] = [];
 
   constructor(assets: AssetManager, config: GraphicsConfig) {
     this.assets = assets;
@@ -187,7 +199,7 @@ export class WorldStreamingManager {
       uDeepColor: { value: new THREE.Color(0x0c3452) },
       uNormalMap: { value: waterNorm },
     };
-    const waterGeo = new THREE.PlaneGeometry(4600, 4600, 64, 64);
+    const waterGeo = new THREE.PlaneGeometry(4600, 4600, 28, 28);
     const waterMat = new THREE.ShaderMaterial({
       vertexShader: WATER_VERTEX_SHADER,
       fragmentShader: WATER_FRAGMENT_SHADER,
@@ -240,7 +252,7 @@ export class WorldStreamingManager {
 
   /**
    * Clones and normalizes a realistic CC0 architectural GLB (skyscraper, villa, petrol station, garage)
-   * grounded cleanly onto terrain height `y`.
+   * grounded cleanly onto terrain height `y` using O(1) cached bounding-box metrics.
    */
   private cloneGroundedGLB(
     glbPath: string,
@@ -248,30 +260,33 @@ export class WorldStreamingManager {
     x: number,
     y: number,
     z: number,
-    rotY = 0
+    rotY = 0,
+    castShadow = false
   ): THREE.Object3D | null {
     const gltf = this.assets.getCachedGLB(glbPath);
     if (!gltf) return null;
-    const clone = gltf.scene.clone(true);
-    clone.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(clone);
-    const size = new THREE.Vector3();
-    const center = new THREE.Vector3();
-    box.getSize(size);
-    box.getCenter(center);
 
-    const scale = targetHeight / Math.max(size.y, 0.01);
+    let metrics = this.glbMetricsCache.get(glbPath);
+    if (!metrics) {
+      gltf.scene.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(gltf.scene);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+      metrics = { rawHeight: Math.max(size.y, 0.01), center, minY: box.min.y };
+      this.glbMetricsCache.set(glbPath, metrics);
+    }
+
+    const clone = gltf.scene.clone(true);
+    const scale = targetHeight / metrics.rawHeight;
     clone.scale.multiplyScalar(scale);
-    clone.updateMatrixWorld(true);
-    const sb = new THREE.Box3().setFromObject(clone);
-    const sc = new THREE.Vector3();
-    sb.getCenter(sc);
 
     const wrapper = new THREE.Group();
-    clone.position.set(-sc.x, -sb.min.y, -sc.z);
+    clone.position.set(-metrics.center.x * scale, -metrics.minY * scale, -metrics.center.z * scale);
     clone.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) {
-        o.castShadow = this.config.shadowsEnabled;
+        o.castShadow = castShadow && this.config.shadowsEnabled;
         o.receiveShadow = true;
       }
     });
@@ -295,8 +310,34 @@ export class WorldStreamingManager {
     this.waterUniforms.uSunDir.value.copy(sunDir);
   }
 
+  public rebuildLandmarks(): void {
+    if (this.landmarkGroup) {
+      this.worldRoot.remove(this.landmarkGroup);
+      this.landmarkGroup = null;
+    }
+    this.trafficCars = [];
+    this.buildGlobalLandmarks();
+    // Force chunk reload so newly cached GLB trees/lamps/boulders & PBR maps hydrate immediately
+    for (const chunk of this.chunks.values()) {
+      this.worldRoot.remove(chunk.group);
+      for (const d of chunk.disposables) d.dispose();
+    }
+    this.chunks.clear();
+    this.instancedCache.clear();
+    this.lastChunkX = 99999;
+    this.lastChunkZ = 99999;
+  }
+
   public update(playerX: number, playerZ: number, dt: number): number {
     this.waterUniforms.uTime.value += dt;
+
+    // Animate ambient open-world traffic cars along main boulevards
+    for (const tc of this.trafficCars) {
+      tc.z += tc.dir * tc.speedMs * dt;
+      if (tc.z > 540) tc.z = -540;
+      if (tc.z < -540) tc.z = 540;
+      tc.mesh.position.set(tc.laneX, sampleTerrainHeight(tc.laneX, tc.z) + 0.08, tc.z);
+    }
 
     const cx = Math.floor(playerX / CHUNK_SIZE);
     const cz = Math.floor(playerZ / CHUNK_SIZE);
@@ -338,6 +379,7 @@ export class WorldStreamingManager {
 
   private buildGlobalLandmarks(): void {
     const landmarkGroup = new THREE.Group();
+    this.landmarkGroup = landmarkGroup;
 
     // 1. Suspension Arch Bridges over the winding river on major arterials
     const bridgeSteel = new THREE.MeshStandardMaterial({ color: 0xb91c1c, metalness: 0.68, roughness: 0.32 });
@@ -416,6 +458,7 @@ export class WorldStreamingManager {
       [-566, 220, -Math.PI / 2],
       [34, -955, Math.PI],
       [1180, -1100, 0],
+      [-1060, -640, Math.PI / 2],
     ];
     for (const [px, pz, rot] of petrolLocations) {
       const py = sampleTerrainHeight(px, pz);
@@ -454,36 +497,232 @@ export class WorldStreamingManager {
       this.sharedGeos.push(archGeo);
     }
 
-    // 6. Real Licensed VirtualCity GLB Architectural Plaza Landmark + Metropolis Boulevard Skyline
-    const vCity = this.assets.getCachedGLB('./assets/models/world/virtual_city.glb');
-    if (vCity) {
-      const plaza = vCity.scene.clone(true);
-      plaza.scale.setScalar(0.55);
-      plaza.position.set(110, sampleTerrainHeight(110, -110) + 0.1, -110);
-      landmarkGroup.add(plaza);
+    // 6. WINDING KARAKORAM MOUNTAIN SWITCHBACK HIGHWAY + CLIFFSIDE GUARDRAILS + CHEVRON HAIRPIN SIGNS
+    const guardMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.82, roughness: 0.28 });
+    const chevronMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xf59e0b, emissiveIntensity: 0.35, roughness: 0.4 });
+    this.sharedMats.push(guardMat, chevronMat);
+
+    const swStep = 14;
+    const swPts: Array<{ x: number; y: number; z: number; tx: number; tz: number }> = [];
+    for (let z = -600; z >= -1740; z -= swStep) {
+      const x = getMountainSwitchbackX(z);
+      const xNext = getMountainSwitchbackX(z - swStep);
+      const y = sampleTerrainHeight(x, z);
+      const dx = xNext - x;
+      const dz = -swStep;
+      const len = Math.hypot(dx, dz);
+      swPts.push({ x, y, z, tx: dx / len, tz: dz / len });
     }
 
+    // Continuous asphalt road ribbon climbing the Karakoram Switchbacks
+    const swVerts: number[] = [];
+    const swUvs: number[] = [];
+    const swIdx: number[] = [];
+    const halfW = 8.4;
+    for (let i = 0; i < swPts.length; i++) {
+      const p = swPts[i];
+      const nx = -p.tz;
+      const nz = p.tx;
+      const lx = p.x + nx * halfW;
+      const lz = p.z + nz * halfW;
+      const rx = p.x - nx * halfW;
+      const rz = p.z - nz * halfW;
+      const ly = sampleTerrainHeight(lx, lz);
+      const ry = sampleTerrainHeight(rx, rz);
+      const cy = Math.max(p.y, ly, ry) + 0.42;
+      swVerts.push(lx, cy, lz, rx, cy, rz);
+      swUvs.push(0, i * 0.45, 1, i * 0.45);
+      if (i < swPts.length - 1) {
+        const base = i * 2;
+        swIdx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+      }
+    }
+    const swGeo = new THREE.BufferGeometry();
+    swGeo.setAttribute('position', new THREE.Float32BufferAttribute(swVerts, 3));
+    swGeo.setAttribute('uv', new THREE.Float32BufferAttribute(swUvs, 2));
+    swGeo.setIndex(swIdx);
+    swGeo.computeVertexNormals();
+    const swRibbon = new THREE.Mesh(swGeo, this.roadMat);
+    swRibbon.receiveShadow = true;
+    landmarkGroup.add(swRibbon);
+    this.sharedGeos.push(swGeo);
+
+    // Instanced Steel Cliffside Guardrails + Hairpin Chevron Signs flanking the mountain pass!
+    const railGeo = new THREE.BoxGeometry(0.24, 0.72, swStep + 0.8);
+    const chevronGeo = new THREE.BoxGeometry(0.14, 1.45, 0.95);
+    this.sharedGeos.push(railGeo, chevronGeo);
+    const railInst = new THREE.InstancedMesh(railGeo, guardMat, swPts.length * 2);
+    const signTransforms: Array<{ x: number; y: number; z: number; yaw: number }> = [];
+    const dummy = new THREE.Object3D();
+    let railIdx = 0;
+    for (let i = 0; i < swPts.length; i++) {
+      const p = swPts[i];
+      const nx = -p.tz;
+      const nz = p.tx;
+      const yaw = Math.atan2(p.tx, p.tz);
+      for (const side of [-1, 1]) {
+        const gx = p.x + nx * side * (halfW + 0.55);
+        const gz = p.z + nz * side * (halfW + 0.55);
+        const gy = p.y + 0.55;
+        dummy.position.set(gx, gy, gz);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        railInst.setMatrixAt(railIdx++, dummy.matrix);
+      }
+      if (i % 5 === 0) {
+        const outerSide = p.tx >= 0 ? -1 : 1;
+        signTransforms.push({
+          x: p.x + nx * outerSide * (halfW + 1.5),
+          y: p.y + 1.15,
+          z: p.z + nz * outerSide * (halfW + 1.5),
+          yaw,
+        });
+      }
+    }
+    railInst.instanceMatrix.needsUpdate = true;
+    railInst.computeBoundingSphere();
+    landmarkGroup.add(railInst);
+    if (signTransforms.length > 0) {
+      const signInst = new THREE.InstancedMesh(chevronGeo, chevronMat, signTransforms.length);
+      signTransforms.forEach((s, idx) => {
+        dummy.position.set(s.x, s.y, s.z);
+        dummy.rotation.set(0, s.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        signInst.setMatrixAt(idx, dummy.matrix);
+      });
+      signInst.instanceMatrix.needsUpdate = true;
+      signInst.computeBoundingSphere();
+      landmarkGroup.add(signInst);
+    }
+
+    // GPU-Instanced Pine trees hugging the Karakoram mountain pass cliffs (frustum-culled cleanly!)
+    const spruceInst = this.getInstancedAsset('./assets/models/env/tree_spruce.glb', 12.5);
+    if (spruceInst) {
+      const treeTransforms: Array<{ x: number; y: number; z: number; s: number; yaw: number }> = [];
+      for (let i = 0; i < swPts.length; i += 4) {
+        const p = swPts[i];
+        const nx = -p.tz;
+        const nz = p.tx;
+        for (const side of [-1, 1]) {
+          const dist = halfW + 9 + ((i * 7) % 14);
+          const tx = p.x + nx * side * dist;
+          const tz = p.z + nz * side * dist;
+          const ty = sampleTerrainHeight(tx, tz);
+          treeTransforms.push({ x: tx, y: ty, z: tz, s: 0.85 + (i % 5) * 0.12, yaw: i * 0.9 });
+        }
+      }
+      const inst = new THREE.InstancedMesh(spruceInst.geometry, spruceInst.material, treeTransforms.length);
+      treeTransforms.forEach((t, idx) => {
+        const sc = spruceInst.baseScale * t.s;
+        dummy.position.set(t.x, t.y + spruceInst.yOffset * t.s, t.z);
+        dummy.rotation.set(0, t.yaw, 0);
+        dummy.scale.setScalar(sc);
+        dummy.updateMatrix();
+        inst.setMatrixAt(idx, dummy.matrix);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      landmarkGroup.add(inst);
+    }
+
+    // 7. Rich Metropolis Boulevard Skyline (real licensed architectural GLBs, zero shadow-pass bottleneck)
     const boulevardSkyline: Array<[string, number, number, number, number]> = [
-      ['./assets/models/env/glass_office_building.glb', 46, -30, 85, Math.PI / 2],
-      ['./assets/models/env/art_deco_skyscraper.glb', 72, 34, 130, -Math.PI / 2],
-      ['./assets/models/env/apartment_tower_block.glb', 40, -32, 165, Math.PI / 2],
-      ['./assets/models/env/shophouse_row.glb', 15, 28, 72, -Math.PI / 2],
-      ['./assets/models/env/modern_gas_station.glb', 7.5, -28, 120, Math.PI / 2],
-      ['./assets/models/env/glass_office_building.glb', 54, 34, 210, -Math.PI / 2],
-      ['./assets/models/env/kanal_modern_house.glb', 9.5, -34, 240, Math.PI / 2],
-      ['./assets/models/env/tree_palm.glb', 11.5, -14, 65, 0],
-      ['./assets/models/env/tree_palm.glb', 11.5, 14, 65, 1.2],
-      ['./assets/models/env/tree_palm.glb', 11.5, -14, 105, 2.1],
-      ['./assets/models/env/tree_palm.glb', 11.5, 14, 105, 0.7],
-      ['./assets/models/env/tree_palm.glb', 11.5, -14, 145, 1.6],
-      ['./assets/models/env/tree_palm.glb', 11.5, 14, 145, 2.8],
-      ['./assets/models/env/street_lamp.glb', 8.4, -12, 85, Math.PI / 2],
-      ['./assets/models/env/street_lamp.glb', 8.4, 12, 125, -Math.PI / 2],
+      ['./assets/models/env/glass_office_building.glb', 52, -32, 85, Math.PI / 2],
+      ['./assets/models/env/art_deco_skyscraper.glb', 76, 36, 115, -Math.PI / 2],
+      ['./assets/models/env/shophouse_row.glb', 15, 28, 62, -Math.PI / 2],
+      ['./assets/models/env/modern_gas_station.glb', 7.8, -28, 128, Math.PI / 2],
+      ['./assets/models/env/apartment_tower_block.glb', 46, -34, 175, Math.PI / 2],
+      ['./assets/models/env/glass_office_building.glb', 60, 34, 185, -Math.PI / 2],
+      ['./assets/models/env/art_deco_skyscraper.glb', 82, -36, 240, Math.PI / 2],
+      ['./assets/models/env/apartment_tower_block.glb', 44, 34, 255, -Math.PI / 2],
+      ['./assets/models/env/auto_repair_garage.glb', 7.2, 30, 310, -Math.PI / 2],
+      ['./assets/models/env/kanal_modern_house.glb', 10, -34, 310, Math.PI / 2],
+      ['./assets/models/env/traffic_light.glb', 6.4, 11.5, 160, Math.PI],
+      ['./assets/models/env/traffic_light.glb', 6.4, -11.5, 0, 0],
     ];
     for (const [path, h, bx, bz, rot] of boulevardSkyline) {
       const by = sampleTerrainHeight(bx, bz);
-      const obj = this.cloneGroundedGLB(path, h, bx, by, bz, rot);
+      const obj = this.cloneGroundedGLB(path, h, bx, by, bz, rot, false);
       if (obj) landmarkGroup.add(obj);
+    }
+
+    // GPU-Instanced Palm Trees & Double-Arm Street Lamps lining Metropolis Boulevard (frustum-culled!)
+    const palmInstAsset = this.getInstancedAsset('./assets/models/env/tree_palm.glb', 11.2);
+    if (palmInstAsset) {
+      const palms: Array<{ x: number; z: number; yaw: number }> = [];
+      for (let z = -80; z <= 320; z += 72) {
+        palms.push({ x: -13.8, z, yaw: z * 0.2 }, { x: 13.8, z: z + 24, yaw: z * 0.3 });
+      }
+      const pMesh = new THREE.InstancedMesh(palmInstAsset.geometry, palmInstAsset.material, palms.length);
+      palms.forEach((pt, idx) => {
+        dummy.position.set(pt.x, sampleTerrainHeight(pt.x, pt.z) + palmInstAsset.yOffset, pt.z);
+        dummy.rotation.set(0, pt.yaw, 0);
+        dummy.scale.setScalar(palmInstAsset.baseScale);
+        dummy.updateMatrix();
+        pMesh.setMatrixAt(idx, dummy.matrix);
+      });
+      pMesh.instanceMatrix.needsUpdate = true;
+      pMesh.computeBoundingSphere();
+      landmarkGroup.add(pMesh);
+    }
+
+    const lampInstAsset = this.getInstancedAsset('./assets/models/env/street_lamp.glb', 8.5);
+    if (lampInstAsset) {
+      const lamps: Array<{ x: number; z: number; yaw: number }> = [];
+      for (let z = -60; z <= 300; z += 110) {
+        lamps.push({ x: -11.2, z, yaw: Math.PI / 2 }, { x: 11.2, z, yaw: -Math.PI / 2 });
+      }
+      const lMesh = new THREE.InstancedMesh(lampInstAsset.geometry, lampInstAsset.material, lamps.length);
+      lamps.forEach((lp, idx) => {
+        dummy.position.set(lp.x, sampleTerrainHeight(lp.x, lp.z) + lampInstAsset.yOffset, lp.z);
+        dummy.rotation.set(0, lp.yaw, 0);
+        dummy.scale.setScalar(lampInstAsset.baseScale);
+        dummy.updateMatrix();
+        lMesh.setMatrixAt(idx, dummy.matrix);
+      });
+      lMesh.instanceMatrix.needsUpdate = true;
+      lMesh.computeBoundingSphere();
+      landmarkGroup.add(lMesh);
+    }
+
+    // Sidewalk curbs & overhead Mobeen Drive welcome gantry on main boulevard
+    const welcomeGantry = new THREE.Group();
+    welcomeGantry.position.set(0, 0, 155);
+    for (const gx of [-11.5, 11.5]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(1.2, 10.5, 1.2), this.poleMat);
+      col.position.set(gx, 5.25, 0);
+      welcomeGantry.add(col);
+    }
+    const wBoard = new THREE.Mesh(new THREE.BoxGeometry(24, 3.2, 0.9), this.billboardMat);
+    wBoard.position.set(0, 9.8, 0);
+    welcomeGantry.add(wBoard);
+    landmarkGroup.add(welcomeGantry);
+
+    // 8. Ambient Moving Open-World Traffic Cars along Main Boulevard
+    const trafficModels = [
+      './assets/models/vehicles/sovereign_fastback_sedan.glb',
+      './assets/models/vehicles/khyber_trail_suv.glb',
+      './assets/models/vehicles/mobeen_hot_hatch.glb',
+      './assets/models/vehicles/dominator_hellcat_muscle.glb',
+    ];
+    const trafficCount = this.config.tier === 'LOW' ? 3 : 6;
+    for (let i = 0; i < trafficCount; i++) {
+      const dir: 1 | -1 = i % 2 === 0 ? 1 : -1;
+      const laneX = dir === 1 ? -4.2 : 4.2;
+      const startZ = -280 + i * 115;
+      const glb = this.cloneGroundedGLB(trafficModels[i % trafficModels.length], 1.55, laneX, 0, startZ, dir === 1 ? 0 : Math.PI);
+      if (glb) {
+        landmarkGroup.add(glb);
+        this.trafficCars.push({
+          mesh: glb,
+          laneX,
+          z: startZ,
+          speedMs: 13 + (i % 3) * 4,
+          dir,
+        });
+      }
     }
 
     this.worldRoot.add(landmarkGroup);
@@ -630,11 +869,12 @@ export class WorldStreamingManager {
         { path: './assets/models/env/shophouse_row.glb', hMin: 12, hMax: 16 },
         { path: './assets/models/env/auto_repair_garage.glb', hMin: 6.5, hMax: 8.5 },
       ];
-      const slots = this.config.tier === 'LOW' ? 2 : this.config.tier === 'MEDIUM' ? 3 : 4;
+      const slots = this.config.tier === 'LOW' ? 1 : this.config.tier === 'MEDIUM' ? 2 : 3;
       for (let i = 0; i < slots; i++) {
         const rx = worldX0 + 24 + hash2(cx * 31 + i, cz * 17) * (CHUNK_SIZE - 48);
         const rz = worldZ0 + 24 + hash2(cx * 19, cz * 29 + i) * (CHUNK_SIZE - 48);
         if (getRoadFactor(rx, rz) > 0.14) continue;
+        if (Math.abs(rx) < 52 && rz > -90 && rz < 340) continue; // Avoid crowding Metropolis Boulevard skyline
         const y = sampleTerrainHeight(rx, rz);
         if (y < 0) continue;
 
@@ -648,7 +888,7 @@ export class WorldStreamingManager {
       }
 
       // Real 3D Double-Arm Street Lamps lining urban corridors
-      for (let step = 30; step < CHUNK_SIZE; step += 75) {
+      for (let step = 45; step < CHUNK_SIZE; step += 110) {
         const lx = worldX0 + step;
         const lz = worldZ0 + 14;
         if (getRoadFactor(lx, lz) < 0.72 && getRoadFactor(lx, lz + 12) > 0.55) {
@@ -656,7 +896,7 @@ export class WorldStreamingManager {
         }
       }
     } else if (isSuburbs || isVillage) {
-      const houseCount = this.config.tier === 'LOW' ? 2 : 4;
+      const houseCount = this.config.tier === 'LOW' ? 1 : 2;
       for (let i = 0; i < houseCount; i++) {
         const hx = worldX0 + 26 + hash2(cx * 23 + i, cz * 13) * (CHUNK_SIZE - 52);
         const hz = worldZ0 + 26 + hash2(cx * 11, cz * 41 + i) * (CHUNK_SIZE - 52);
@@ -682,13 +922,13 @@ export class WorldStreamingManager {
     if (zone.id !== 'desert_highway' && zone.id !== 'airport_runway' && zone.id !== 'downtown') {
       const baseTrees =
         zone.id === 'pine_forest'
-          ? 10
+          ? 6
           : zone.id === 'mountain_pass' || zone.id === 'countryside'
-            ? 8
+            ? 5
             : zone.id === 'coastal_road'
-              ? 7
-              : 4;
-      const count = Math.max(2, Math.round(baseTrees * this.config.vegetationScale));
+              ? 4
+              : 2;
+      const count = Math.max(1, Math.round(baseTrees * this.config.vegetationScale));
       for (let i = 0; i < count; i++) {
         const tx = worldX0 + hash2(cx * 53 + i, cz * 71) * CHUNK_SIZE;
         const tz = worldZ0 + hash2(cx * 37, cz * 83 + i) * CHUNK_SIZE;
@@ -707,7 +947,7 @@ export class WorldStreamingManager {
 
     // 5. GPU-Instanced Poly Haven Photogrammetry Boulders
     const baseRocks =
-      zone.id === 'offroad_basin' || zone.id === 'mountain_pass' || zone.id === 'desert_highway' ? 6 : 2;
+      zone.id === 'offroad_basin' || zone.id === 'mountain_pass' || zone.id === 'desert_highway' ? 4 : 2;
     const rockCount = Math.round(baseRocks * this.config.vegetationScale);
     for (let i = 0; i < rockCount; i++) {
       const rx = worldX0 + hash2(cx * 61 + i, cz * 19) * CHUNK_SIZE;
@@ -739,7 +979,9 @@ export class WorldStreamingManager {
           dummy.updateMatrix();
           inst.setMatrixAt(idx, dummy.matrix);
         });
-        inst.castShadow = this.config.shadowsEnabled;
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        inst.castShadow = false;
         inst.receiveShadow = true;
         group.add(inst);
       }
@@ -760,6 +1002,8 @@ export class WorldStreamingManager {
         dummy.updateMatrix();
         rocks.setMatrixAt(idx, dummy.matrix);
       });
+      rocks.instanceMatrix.needsUpdate = true;
+      rocks.computeBoundingSphere();
       rocks.receiveShadow = true;
       group.add(rocks);
     }
@@ -775,6 +1019,8 @@ export class WorldStreamingManager {
           dummy.updateMatrix();
           lamps.setMatrixAt(idx, dummy.matrix);
         });
+        lamps.instanceMatrix.needsUpdate = true;
+        lamps.computeBoundingSphere();
         group.add(lamps);
       }
     }

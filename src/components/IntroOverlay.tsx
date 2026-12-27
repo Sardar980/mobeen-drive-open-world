@@ -44,6 +44,7 @@ export const IntroOverlay: React.FC<Props> = ({
       </div>
 
       <div className="intro-center-captions">
+        <img src="./assets/logo.png" alt="Mobeen Drive Emblem" className="intro-emblem-img" />
         <div className="intro-act-kicker">{actSubtitle}</div>
         <h1 className="intro-act-title">{actTitle}</h1>
       </div>

@@ -194,7 +194,8 @@ function generateAll120Missions(): MissionDef[] {
   for (let i = 0; i < 120; i++) {
     const id = `mission-${String(i + 1).padStart(3, '0')}`;
     const tier = Math.min(6, Math.floor(i / 20) + 1);
-    const unlockReq = i < 10 ? 0 : Math.max(0, Math.floor(i * 0.42));
+    // Strict sequential career progression: ONLY Mission 1 is initially unlocked; Mission N unlocks Mission N+1
+    const unlockReq = i;
 
     const cat = CATEGORY_CYCLE[i % CATEGORY_CYCLE.length];
     const zonePool = BIOMES_FOR_CATEGORY[cat];

@@ -28,6 +28,8 @@ export function createDefaultSettings(): GameSettings {
     unit: 'KMH',
     showMinimap: true,
     steeringSensitivity: 1.0,
+    tiltSensitivity: 1.0,
+    tiltCalibrationOffset: 0,
     cameraSensitivity: 1.0,
     aiDifficultyMultiplier: 1.0,
     language: 'en',
@@ -64,6 +66,7 @@ export function createDefaultProfile(username = 'Guest Driver'): PlayerProfile {
     championshipPoints: {},
     claimedRewardTokens: [],
     rewardHistory: [],
+    purchaseHistory: [],
     raceHistory: [],
     bestLaps: {},
     stats: {
@@ -195,6 +198,10 @@ export function purchaseVehicle(
     coins: profile.coins - spec.price,
     ownedVehicleIds: [...profile.ownedVehicleIds, spec.id],
     selectedVehicleId: spec.id,
+    purchaseHistory: [
+      { id: `buy-${Date.now()}`, timestamp: Date.now(), itemName: spec.name, price: spec.price, kind: 'vehicle' },
+      ...(profile.purchaseHistory ?? []).slice(0, 59),
+    ],
   };
   saveProfile(next);
   return { profile: next, ok: true };
@@ -226,6 +233,10 @@ export function purchaseUpgrade(
       ...profile.upgrades,
       [vehicleId]: { ...curUpgrades, [key]: curLevel + 1 },
     },
+    purchaseHistory: [
+      { id: `upg-${Date.now()}`, timestamp: Date.now(), itemName: `${spec.name} • ${key.toUpperCase()} Lv.${curLevel + 1}`, price: cost, kind: 'upgrade' },
+      ...(profile.purchaseHistory ?? []).slice(0, 59),
+    ],
   };
   saveProfile(next);
   return { profile: next, ok: true };

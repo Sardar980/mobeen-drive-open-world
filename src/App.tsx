@@ -39,6 +39,7 @@ import {
   MissionDef,
   MultiplayerRoomState,
   PlayerProfile,
+  ShowroomCameraPreset,
   TelemetryData,
   TimeOfDay,
   UpgradeKey,
@@ -115,6 +116,9 @@ export const App: React.FC = () => {
 
   const [showWorldMap, setShowWorldMap] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [missionsInitialChamps, setMissionsInitialChamps] = useState(false);
+  const [showroomPreset, setShowroomPreset] = useState<ShowroomCameraPreset>('orbit');
+  const [showroomLoading, setShowroomLoading] = useState(false);
   const [paused, setPaused] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -169,6 +173,7 @@ export const App: React.FC = () => {
 
     engine.onTelemetry = (t) => setTelemetry(t);
     engine.onRaceUpdate = (r) => setRaceState(r);
+    engine.onShowroomLoadingChange = (loading) => setShowroomLoading(loading);
 
     engine.onRaceComplete = (completed) => {
       setRaceState(completed);
@@ -237,7 +242,7 @@ export const App: React.FC = () => {
         const spec = getVehicleById(curProf.selectedVehicleId);
         const cust = curProf.customizations[spec.id] ?? getDefaultCustomization(spec);
         engine.updateShowroomVehicle(spec.id, cust, curProf.selectedDriverId);
-        if (settings.introSeen) {
+        if (settings.introSeen && engine.getSceneMode() === 'intro') {
           engine.setSceneMode('showroom');
         }
       }
@@ -344,6 +349,21 @@ export const App: React.FC = () => {
     });
   };
 
+  const handleSetShowroomPreset = useCallback((preset: ShowroomCameraPreset) => {
+    setShowroomPreset(preset);
+    engineRef.current?.setShowroomCameraPreset(preset);
+  }, []);
+
+  const handleZoomShowroom = useCallback((delta: number) => {
+    engineRef.current?.zoomShowroom(delta);
+  }, []);
+
+  const handleCalibrateTilt = useCallback(() => {
+    const offset = engineRef.current?.calibrateTilt() ?? 0;
+    handleSettingsChange({ tiltCalibrationOffset: offset });
+    showNotice(`Gyroscope calibrated at ${offset.toFixed(1)}° center.`);
+  }, [showNotice]);
+
   const today = new Date().toISOString().slice(0, 10);
   const dailyAvailable = profile.lastDailyRewardDate !== today;
   const maxAllowedAI = GRAPHICS_CONFIGS[settings.graphics].maxAI;
@@ -404,6 +424,9 @@ export const App: React.FC = () => {
         <MainLobby
           profile={profile}
           dailyAvailable={dailyAvailable}
+          showroomPreset={showroomPreset}
+          onSetShowroomPreset={handleSetShowroomPreset}
+          onZoomShowroom={handleZoomShowroom}
           onClaimDaily={() => {
             engineRef.current?.audio.playUIClick();
             const res = claimDailyLoginReward(profile);
@@ -427,17 +450,23 @@ export const App: React.FC = () => {
             engineRef.current?.audio.playUIClick();
             launchDrive({ mode: 'free_drive', zoneId: 'modern_city', weather: 'clear', timeOfDay: 'day' });
           }}
-          onOpenCareer={() => { engineRef.current?.audio.playUIClick(); setScreen('missions'); }}
-          onOpenMissions={() => { engineRef.current?.audio.playUIClick(); setScreen('missions'); }}
+          onOpenCareer={() => { engineRef.current?.audio.playUIClick(); setMissionsInitialChamps(false); setScreen('missions'); }}
+          onOpenChampionships={() => { engineRef.current?.audio.playUIClick(); setMissionsInitialChamps(true); setScreen('missions'); }}
+          onOpenMissions={() => { engineRef.current?.audio.playUIClick(); setMissionsInitialChamps(false); setScreen('missions'); }}
           onOpenMultiplayer={() => { engineRef.current?.audio.playUIClick(); setScreen('multiplayer'); }}
           onOpenGarage={() => {
             engineRef.current?.audio.playUIClick();
+            handleSetShowroomPreset('orbit');
             refreshShowroom(profile);
             setScreen('garage');
           }}
           onOpenLibrary={() => { engineRef.current?.audio.playUIClick(); setScreen('library'); }}
           onOpenWorldMap={() => { engineRef.current?.audio.playUIClick(); setShowWorldMap(true); }}
-          onOpenStore={() => { engineRef.current?.audio.playUIClick(); setScreen('store'); }}
+          onOpenStore={() => {
+            engineRef.current?.audio.playUIClick();
+            handleSetShowroomPreset('orbit');
+            setScreen('store');
+          }}
           onOpenProfile={() => { engineRef.current?.audio.playUIClick(); setScreen('profile'); }}
           onOpenSettings={() => { engineRef.current?.audio.playUIClick(); setShowSettings(true); }}
           onLogout={handleLogout}
@@ -450,7 +479,7 @@ export const App: React.FC = () => {
           profile={profile}
           onBack={() => setScreen('lobby')}
           onOpenGarage={() => { refreshShowroom(profile); setScreen('garage'); }}
-          onOpenMissions={() => setScreen('missions')}
+          onOpenMissions={() => { setMissionsInitialChamps(false); setScreen('missions'); }}
           onFastTravel={(zoneId) => {
             const z = getZoneById(zoneId);
             launchDrive({ mode: 'free_drive', zoneId, weather: z.defaultWeather, timeOfDay: 'day' });
@@ -461,7 +490,11 @@ export const App: React.FC = () => {
       {screen === 'garage' && (
         <GarageScreen
           profile={profile}
-          onBack={() => { refreshShowroom(profile); setScreen('lobby'); }}
+          showroomPreset={showroomPreset}
+          showroomLoading={showroomLoading}
+          onSetShowroomPreset={handleSetShowroomPreset}
+          onZoomShowroom={handleZoomShowroom}
+          onBack={() => { handleSetShowroomPreset('orbit'); refreshShowroom(profile); setScreen('lobby'); }}
           onPreviewVehicle={(vid) => refreshShowroom(profile, vid)}
           onSelectVehicle={(vid) => {
             engineRef.current?.audio.playUIClick();
@@ -507,13 +540,13 @@ export const App: React.FC = () => {
             setProfile(next);
             refreshShowroom(next);
           }}
-          onToggleInteriorCam={(inspect) => engineRef.current?.setShowroomInspectInterior(inspect)}
         />
       )}
 
       {screen === 'missions' && (
         <MissionsScreen
           profile={profile}
+          initialShowChamps={missionsInitialChamps}
           onBack={() => setScreen('lobby')}
           onLaunchMission={(m) => {
             engineRef.current?.audio.playUIClick();
@@ -547,19 +580,31 @@ export const App: React.FC = () => {
       {screen === 'store' && (
         <StoreScreen
           profile={profile}
-          onBack={() => setScreen('lobby')}
+          showroomPreset={showroomPreset}
+          showroomLoading={showroomLoading}
+          onSetShowroomPreset={handleSetShowroomPreset}
+          onZoomShowroom={handleZoomShowroom}
+          onPreviewVehicle={(vid) => refreshShowroom(profile, vid)}
+          onBack={() => { handleSetShowroomPreset('orbit'); refreshShowroom(profile); setScreen('lobby'); }}
           onBuyVehicle={(vid) => {
             const res = purchaseVehicle(profile, vid);
-            if (res.ok) setProfile(res.profile);
+            if (res.ok) {
+              setProfile(res.profile);
+              refreshShowroom(res.profile, vid);
+            }
             return { ok: res.ok, error: res.error };
           }}
-          onBuyStoreItem={(itemId, price) => {
+          onBuyStoreItem={(itemId, price, label) => {
             if (profile.ownedStoreItems.includes(itemId)) return { ok: false, error: 'Already owned.' };
-            if (profile.coins < price) return { ok: false, error: `Need ${price.toLocaleString()} Coins.` };
+            if (profile.coins < price) return { ok: false, error: `Insufficient coins. Need ${price.toLocaleString()} Coins.` };
             const next: PlayerProfile = {
               ...profile,
               coins: profile.coins - price,
               ownedStoreItems: [...profile.ownedStoreItems, itemId],
+              purchaseHistory: [
+                { id: `cos-${Date.now()}`, timestamp: Date.now(), itemName: label, price, kind: 'cosmetic' },
+                ...(profile.purchaseHistory ?? []).slice(0, 59),
+              ],
             };
             saveProfile(next);
             setProfile(next);
@@ -596,6 +641,10 @@ export const App: React.FC = () => {
             const m = engineRef.current?.cycleCamera();
             if (m) handleSettingsChange({ cameraMode: m });
           }}
+          onCockpitLookPreset={(yawRad) => {
+            engineRef.current?.cameraSystem.setCockpitLookAngles(yawRad, -0.04);
+          }}
+          onCalibrateTilt={handleCalibrateTilt}
           onOpenWorldMap={() => setShowWorldMap(true)}
           onOpenSettings={() => setShowSettings(true)}
           onResetCar={() => engineRef.current?.resetVehicle()}
@@ -647,6 +696,7 @@ export const App: React.FC = () => {
         <SettingsModal
           settings={settings}
           onChange={handleSettingsChange}
+          onCalibrateTilt={handleCalibrateTilt}
           onReplayIntro={() => {
             setShowSettings(false);
             engineRef.current?.setSceneMode('intro');

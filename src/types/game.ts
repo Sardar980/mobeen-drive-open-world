@@ -13,8 +13,11 @@ export type VehicleCategory =
   | 'Pickup Truck'
   | 'Rally'
   | 'Muscle'
+  | 'Racing Car'
   | 'Electric Performance'
   | 'Utility';
+
+export type ShowroomCameraPreset = 'orbit' | 'front' | 'rear' | 'side' | 'interior';
 
 export type EngineSoundType = 'I4_TURBO' | 'V6_TT' | 'V8_MUSCLE' | 'V10_EXOTIC' | 'V12_HYPER' | 'ELECTRIC' | 'DIESEL_V8';
 
@@ -265,10 +268,20 @@ export interface GameSettings {
   unit: 'KMH' | 'MPH';
   showMinimap: boolean;
   steeringSensitivity: number;
+  tiltSensitivity: number;
+  tiltCalibrationOffset: number;
   cameraSensitivity: number;
   aiDifficultyMultiplier: number; // 0.75 (Easy), 1.0 (Normal), 1.2 (Pro)
   language: AppLanguage;
   introSeen: boolean;
+}
+
+export interface PurchaseHistoryEntry {
+  id: string;
+  timestamp: number;
+  itemName: string;
+  price: number;
+  kind: 'vehicle' | 'upgrade' | 'cosmetic';
 }
 
 export interface RaceHistoryEntry {
@@ -317,6 +330,7 @@ export interface PlayerProfile {
   championshipPoints: Record<string, number>;
   claimedRewardTokens: string[];
   rewardHistory: RewardHistoryEntry[];
+  purchaseHistory: PurchaseHistoryEntry[];
   raceHistory: RaceHistoryEntry[];
   bestLaps: Record<string, number>;
   stats: {

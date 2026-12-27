@@ -5,6 +5,7 @@ import { TransmissionMode, VehicleSpec, VehicleUpgrades, WeatherType } from '../
 export interface VehicleInput {
   throttle: number;   // 0..1
   brake: number;      // 0..1
+  reverse?: number;   // 0..1 explicit reverse pedal
   steer: number;      // -1..1 (+1 = left)
   handbrake: boolean;
   nitro: boolean;
@@ -83,12 +84,13 @@ export class VehiclePhysicsController {
     this.world.defaultContactMaterial.friction = 0.25;
     this.world.defaultContactMaterial.restitution = 0.08;
 
-    // Solid terrain ground slab synced beneath the vehicle to continuous heightmap surface + slope
+    // Infinite terrain ground plane synced beneath the vehicle to continuous heightmap height & slope normal
     this.terrainGroundBody = new CANNON.Body({
       mass: 0,
       type: CANNON.Body.STATIC,
-      shape: new CANNON.Box(new CANNON.Vec3(45, 2, 45)),
+      shape: new CANNON.Plane(),
     });
+    this.terrainGroundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
     this.world.addBody(this.terrainGroundBody);
 
     // Chassis physics body
@@ -99,14 +101,14 @@ export class VehiclePhysicsController {
       angularDamping: 0.42,
       linearDamping: 0.03,
     });
-    // Keep chassis collider cleanly above wheel suspension travel so all 4 tires stay planted
+    // Keep chassis collider cleanly above wheel suspension travel so underbody never snags ground at 350+ km/h
     this.chassisBody.addShape(
-      new CANNON.Box(new CANNON.Vec3(width * 0.45, height * 0.22, length * 0.46)),
-      new CANNON.Vec3(0, 0.30, 0)
+      new CANNON.Box(new CANNON.Vec3(width * 0.44, height * 0.18, length * 0.44)),
+      new CANNON.Vec3(0, 0.44, 0)
     );
 
     const groundY = sampleTerrainHeight(spawnX, spawnZ);
-    this.terrainGroundBody.position.set(spawnX, groundY - 2, spawnZ);
+    this.terrainGroundBody.position.set(spawnX, groundY, spawnZ);
     this.terrainGroundBody.updateAABB();
     this.chassisBody.position.set(spawnX, groundY + wheelRadius + spec.physics.suspensionRestLength + 0.05, spawnZ);
     this.chassisBody.quaternion.setFromEuler(0, headingRad, 0);
@@ -127,8 +129,9 @@ export class VehiclePhysicsController {
       indexForwardAxis: 2,
     });
 
-    const stiffness = spec.physics.suspensionStiffness * (1 + upgrades.suspension * 0.08);
-    const restLen = spec.physics.suspensionRestLength;
+    // Clamp suspension stiffness into numerically stable range (24..44) for rock-solid 400 km/h stability
+    const stiffness = Math.min(44, Math.max(24, spec.physics.suspensionStiffness * (1 + upgrades.suspension * 0.04)));
+    const restLen = Math.max(0.28, spec.physics.suspensionRestLength);
     const grip = spec.physics.frictionSlip * (1 + upgrades.tires * 0.11);
 
     const wheelOptions = {
@@ -137,13 +140,13 @@ export class VehiclePhysicsController {
       suspensionStiffness: stiffness,
       suspensionRestLength: restLen,
       frictionSlip: grip,
-      dampingRelaxation: spec.physics.dampingRelaxation * (1 + upgrades.suspension * 0.05),
-      dampingCompression: spec.physics.dampingCompression * (1 + upgrades.suspension * 0.05),
-      maxSuspensionForce: effectiveMass * 80,
-      rollInfluence: Math.max(0.03, spec.physics.rollInfluence * (1 - upgrades.suspension * 0.07)),
+      dampingRelaxation: Math.max(3.2, spec.physics.dampingRelaxation * (1 + upgrades.suspension * 0.05)),
+      dampingCompression: Math.max(4.4, spec.physics.dampingCompression * (1 + upgrades.suspension * 0.05)),
+      maxSuspensionForce: effectiveMass * 75,
+      rollInfluence: Math.max(0.03, Math.min(0.14, spec.physics.rollInfluence * (1 - upgrades.suspension * 0.07))),
       axleLocal: new CANNON.Vec3(-1, 0, 0),
       chassisConnectionPointLocal: new CANNON.Vec3(),
-      maxSuspensionTravel: 0.36,
+      maxSuspensionTravel: 0.34,
       customSlidingRotationalSpeed: -30,
       useCustomSlidingRotationalSpeed: true,
     };
@@ -189,14 +192,14 @@ export class VehiclePhysicsController {
 
   public resetAt(x: number, z: number, headingRad = 0): void {
     const y = sampleTerrainHeight(x, z);
-    this.terrainGroundBody.position.set(x, y - 2, z);
-    this.terrainGroundBody.quaternion.set(0, 0, 0, 1);
+    this.terrainGroundBody.position.set(x, y, z);
+    this.terrainGroundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
     this.terrainGroundBody.updateAABB();
     this.chassisBody.position.set(x, y + this.spec.dimensions.wheelRadius + this.spec.physics.suspensionRestLength + 0.05, z);
     this.chassisBody.velocity.set(0, 0, 0);
     this.chassisBody.angularVelocity.set(0, 0, 0);
     this.chassisBody.quaternion.setFromEuler(0, headingRad, 0);
-    this.gear = 1;
+    this.gear = 0;
     this.rpm = 1000;
     this.damagePercent = 0;
   }
@@ -210,7 +213,7 @@ export class VehiclePhysicsController {
     const clampedDt = Math.min(dt, 1 / 30);
     this.lastImpactImpulse = 0;
 
-    // Align solid ground slab smoothly to local terrain height & surface normal under car
+    // Align infinite ground plane smoothly to local terrain height & surface normal under car
     const px = this.chassisBody.position.x;
     const pz = this.chassisBody.position.z;
     const eps = 2.0;
@@ -224,11 +227,11 @@ export class VehiclePhysicsController {
     const nz = hC - hZ;
     const invLen = 1 / Math.hypot(nx, ny, nz);
     const nVec = new CANNON.Vec3(nx * invLen, ny * invLen, nz * invLen);
-    // Align Box top face normal (0, 1, 0) to nVec and offset 2m along -nVec so top surface sits exactly at hC
+    // CANNON.Plane local normal is (0, 0, 1); rotate (0, 0, 1) -> nVec so infinite plane lies flush on terrain slope!
     const q = new CANNON.Quaternion();
-    q.setFromVectors(new CANNON.Vec3(0, 1, 0), nVec);
+    q.setFromVectors(new CANNON.Vec3(0, 0, 1), nVec);
     this.terrainGroundBody.quaternion.copy(q);
-    this.terrainGroundBody.position.set(px - nVec.x * 2, hC - nVec.y * 2, pz - nVec.z * 2);
+    this.terrainGroundBody.position.set(px, hC, pz);
     this.terrainGroundBody.updateAABB();
 
     // Local forward & lateral velocities
@@ -285,10 +288,13 @@ export class VehiclePhysicsController {
     this.vehicle.setSteeringValue(this.currentSteer, 0);
     this.vehicle.setSteeringValue(this.currentSteer, 1);
 
-    // Gearbox logic (Automatic & Manual)
+    // Gearbox logic (Automatic & Manual) with explicit Reverse pedal & Neutral idle
     this.shiftCooldown = Math.max(0, this.shiftCooldown - clampedDt);
     const shiftDelay = Math.max(0.06, 0.22 - upgTrans * 0.03);
-    const reversing = input.brake > 0.15 && forwardSpeedMs < 1.5;
+    const revPedal = Math.max(0, Math.min(1, input.reverse ?? 0));
+    const reversing =
+      (revPedal > 0.1 && forwardSpeedMs < 2.0) ||
+      (transmission === 'auto' && input.brake > 0.15 && input.throttle < 0.05 && forwardSpeedMs <= 0.6);
 
     if (transmission === 'manual') {
       if (input.shiftUp && this.shiftCooldown <= 0 && this.gear < 6) {
@@ -302,6 +308,8 @@ export class VehiclePhysicsController {
     } else {
       if (reversing) {
         this.gear = -1;
+      } else if (input.throttle < 0.05 && speedKmh < 1.2 && revPedal < 0.1) {
+        this.gear = 0; // Neutral at standstill
       } else {
         if (this.gear < 1) this.gear = 1;
         const speedNorm = speedKmh / Math.max(120, maxSpeedKmh);
@@ -313,7 +321,7 @@ export class VehiclePhysicsController {
       }
     }
 
-    // Nitro system
+    // Nitro system (only boosts forward)
     const nitroDrainRate = 24 - upgNitro * 2.2;
     const nitroRechargeRate = 4.5 + upgNitro * 1.4;
     const nitroActive = input.nitro && this.nitro > 3 && input.throttle > 0.1 && !reversing;
@@ -324,7 +332,7 @@ export class VehiclePhysicsController {
     }
 
     // Engine & Brake Forces
-    const gearRatio = this.gear === -1 ? 2.8 : GEAR_RATIOS[Math.max(0, Math.min(5, this.gear - 1))];
+    const gearRatio = this.gear === -1 ? 2.8 : GEAR_RATIOS[Math.max(0, Math.min(5, Math.max(1, this.gear) - 1))];
     const speedLimitBoost = nitroActive ? 1.16 : 1.0;
     const effectiveMaxSpeed = maxSpeedKmh * speedLimitBoost * (offroadCompensation < 0.8 ? 0.84 : 1.0);
     const speedHeadroom = Math.max(0, 1 - Math.pow(speedKmh / Math.max(60, effectiveMaxSpeed), 2.2));
@@ -333,21 +341,32 @@ export class VehiclePhysicsController {
     let appliedBrake = 0;
 
     if (reversing || (transmission === 'manual' && this.gear === -1)) {
-      const revInput = transmission === 'manual' ? input.throttle : input.brake;
-      driveForce = -revInput * this.spec.physics.maxEngineForce * 0.55 * (speedKmh < 55 ? 1 : 0);
+      const revInput = revPedal > 0.1 ? revPedal : transmission === 'manual' ? input.throttle : input.brake;
+      driveForce = -revInput * this.spec.physics.maxEngineForce * 0.58 * (speedKmh < 58 ? 1 : 0);
+      appliedBrake = input.throttle > 0.1 && forwardSpeedMs < -0.5 ? brakeForce : 0;
+    } else if (revPedal > 0.1 && forwardSpeedMs >= 2.0) {
+      // Pressing reverse while moving forward rapidly brakes first before shifting into reverse
+      driveForce = 0;
+      appliedBrake = brakeForce * 1.1;
     } else {
       driveForce =
         input.throttle *
         this.spec.physics.maxEngineForce *
         engineMultiplier *
-        (0.65 + gearRatio * 0.26) *
+        (0.68 + gearRatio * 0.26) *
         speedHeadroom;
       appliedBrake = input.brake * brakeForce;
     }
 
+    // Cap peak wheel drive force proportionally to mass & grip so maxed hypercars launch hard (~1.6G) without doing backflips
+    const maxStableForce = this.chassisBody.mass * 16.5 * (1 + upgTires * 0.05);
+    driveForce = Math.max(-maxStableForce * 0.6, Math.min(maxStableForce, driveForce));
+
     // Apply drivetrain distribution (FWD / RWD / AWD)
-    // With indexForwardAxis=2 & axleLocal=(-1,0,0), positive applyEngineForce pushes chassis along +Z
-    const fForce = driveForce;
+    // Verified mathematically in cannon-es: with indexForwardAxis=2 & axleLocal=(-1,0,0),
+    // NEGATIVE applyEngineForce accelerates the chassis strictly FORWARD along +Z,
+    // and POSITIVE applyEngineForce moves the chassis BACKWARD along -Z.
+    const fForce = -driveForce;
     const dtType = this.spec.physics.drivetrain;
     const frontShare = dtType === 'FWD' ? 0.5 : dtType === 'AWD' ? 0.25 : 0;
     const rearShare = dtType === 'RWD' ? 0.5 : dtType === 'AWD' ? 0.25 : 0;
@@ -363,20 +382,26 @@ export class VehiclePhysicsController {
     this.vehicle.setBrake(rearBrake, 2);
     this.vehicle.setBrake(rearBrake, 3);
 
-    // Nitro thrust force along forward axis
+    // Nitro thrust force applied at chassis center of mass (relativePoint = 0,0,0 in cannon-es!)
     if (nitroActive) {
-      const boostN = this.spec.physics.nitroForce * (1 + this.upgrades.nitro * 0.14);
-      this.chassisBody.applyForce(forwardWorld.scale(boostN), this.chassisBody.position);
+      const boostN = Math.min(this.chassisBody.mass * 12, this.spec.physics.nitroForce * (1 + this.upgrades.nitro * 0.14));
+      const flatFwd = new CANNON.Vec3(forwardWorld.x, 0, forwardWorld.z);
+      if (flatFwd.lengthSquared() > 1e-4) flatFwd.normalize();
+      this.chassisBody.applyForce(flatFwd.scale(boostN), new CANNON.Vec3(0, 0, 0));
     }
 
-    // Aerodynamic downforce at high speed for planted supercar/hypercar cornering
-    if (speedKmh > 90) {
-      const downforce = (speedKmh * speedKmh) * 0.11;
-      this.chassisBody.applyForce(new CANNON.Vec3(0, -downforce, 0), this.chassisBody.position);
+    // Progressive aerodynamic downforce applied at center of mass (relativePoint = 0,0,0)
+    if (speedKmh > 65) {
+      const downforce = Math.min(this.chassisBody.mass * 4.2, speedKmh * speedKmh * 0.035);
+      this.chassisBody.applyForce(new CANNON.Vec3(0, -downforce, 0), new CANNON.Vec3(0, 0, 0));
     }
 
     // Step physics world
     this.world.step(1 / 60, clampedDt, 3);
+
+    // Anti-wheelie / anti-flip stabilization damper (preserves authentic body roll & hill pitch without cartwheeling)
+    this.chassisBody.angularVelocity.x *= 0.84;
+    this.chassisBody.angularVelocity.z *= 0.86;
 
     // Keep car inside open-world boundaries (-1960..1960)
     const bound = 1960;

@@ -106,8 +106,9 @@ export const AuthScreen: React.FC<Props> = ({
     <div className="auth-backdrop">
       <div className="auth-card glass-panel">
         <div className="auth-header">
+          <img src="./assets/logo.png" alt="Mobeen Drive Emblem" className="auth-emblem-img" />
           <div className="brand-pill">
-            <Shield size={15} className="text-amber" />
+            <Shield size={14} className="text-amber" />
             <span>CREATED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS</span>
           </div>
           <h1 className="auth-title">MOBEEN DRIVE: OPEN WORLD</h1>

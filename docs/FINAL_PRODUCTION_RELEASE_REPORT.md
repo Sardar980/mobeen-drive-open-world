@@ -1,74 +1,79 @@
-# MOBEEN DRIVE: OPEN WORLD — Final Production Release Report (v1.2.0 AAA Realistic Transformation)
+# MOBEEN DRIVE: OPEN WORLD v1.3.0 — FINAL PRODUCTION RELEASE REPORT
 
+**Project:** MOBEEN DRIVE: OPEN WORLD  
+**Release:** `v1.3.0` (Android `versionCode 4`, `versionName "1.3.0"`)  
+**Directory:** `/home/antigravity/Sardar980/mobeen-drive-open-world`  
+**Android Package:** `com.mobeendigitalsolutions.mobeendrive`  
 **Official Branding:** `CREATED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS`  
-**Project Directory:** `/home/antigravity/Sardar980/mobeen-drive-open-world`  
-**GitHub Repository:** https://github.com/Sardar980/mobeen-drive-open-world (`main` branch)  
-**Live Production Web URL (Vercel):** https://mobeen-drive-open-world.vercel.app  
-**Verified Signed Android APK v1.2.0 (Google Drive Share):** https://drive.google.com/file/d/1oFdPFWRr7KAtKpxaE8u5_zkBlSPI0xO4/view?usp=sharing  
-**Verified Signed Android APK v1.2.0 (Direct Binary Download):** https://drive.usercontent.google.com/download?id=1oFdPFWRr7KAtKpxaE8u5_zkBlSPI0xO4&export=download&confirm=t  
-**Android Package ID:** `com.mobeendigitalsolutions.mobeendrive`  
-**Release Version:** `1.2.0` (`versionCode: 3`)  
-**Report Date:** 2026-12-27
+**Live Production Web URL:** https://mobeen-drive-open-world.vercel.app  
+**GitHub Repository:** https://github.com/Sardar980/mobeen-drive-open-world  
+**Verified Signed APK Download (Google Drive):** https://drive.google.com/file/d/1CwFVl2LQJumJNTB7HqzIkLZ-NST8sNnk/view?usp=sharing  
+**Direct Download Endpoint:** https://drive.google.com/uc?export=download&id=1CwFVl2LQJumJNTB7HqzIkLZ-NST8sNnk  
 
 ---
 
-## Executive Feature & Phase Status Matrix
+## 1. Engine, Architecture & Backup Integrity
 
-Strict reporting statuses used per specification: `PASS`, `FAIL`, `BLOCKED`, `NOT TESTED`, `EXTERNAL SETUP REQUIRED`.
-
-| Deliverable / Phase | Status | Verified Evidence |
-|---|---|---|
-| **Phase 1 — Toy-Like Visual Removal** | **PASS** | All 17 Kenney low-poly toy GLBs, `CesiumMilkTruck`, and `ToyCar` removed from active gameplay & garage, archived locally to `.backups/v1.1.0-removed-toy-assets/` (gitignored). Enforced by `tests/game-core.test.ts` (asserts 0 Kenney references & all 28 vehicles > 1 MB). |
-| **Phase 2 — 28 Realistic Licensed GLB Vehicles** | **PASS** | **28 genuinely distinct realistic vehicles** (`74.6 MiB` total GLBs): 5 hand-modeled AAA showcase models (`ferrari.glb` 358k tris MIT, `car_concept.glb` 213k CC-BY-4.0, `mercedes_300sl.glb` 145k CC-BY-4.0, `bmw_m4_comp.glb` 92k CC-BY-4.0 Meshopt, `vintage_gp_racer.glb` 48k CC-BY-4.0) + 23 visually-screened zero-defect realistic PBR CC0 vehicles (~19–20k tris each). Verified visually in Lobby, Garage & Open World (`docs/REALISTIC_VISUAL_QA.md`). |
-| **Phase 3 — Realistic Open World (16 Biomes)** | **PASS** | `WorldStreaming.ts` upgraded with real Poly Haven CC0 PBR maps (`Diffuse + Normal GL + Roughness` across 10 surfaces), real Poly Haven cloudy HDRI skybox & reflections (`day`, `sunset`, `night`, `storm`, `alpine`), real 3D CC0 skyscrapers, glass towers, apartments, petrol stations, auto garages, 1-Kanal houses, heritage villas, GPU-instanced spruce/palm/oak trees, streetlamps, and Poly Haven photogrammetry boulders. Verified live at **44–48 FPS** in headless WebGL (`docs/screenshots/v12_03_open_world_driving.png`). |
-| **Phase 4 — Verified Open-License Asset Acquisition** | **PASS** | All assets downloaded from legal open-license repositories (CC0 1.0, CC BY 4.0, MIT), binary headers verified (`glTF`, `#?RADIANCE`, `OggS`, JPEG), and individually inventoried in [`docs/REALISTIC_GAME_ASSET_INVENTORY.md`](REALISTIC_GAME_ASSET_INVENTORY.md). |
-| **Phase 5 — Genuine Multi-Category Engine & Weather Audio** | **PASS** | `AudioEngine.ts` streams and dynamically RPM pitch-shifts 4 real CC0 recorded motor loops (`engine_car_loop.ogg`, `engine_heavy_loop.ogg`, `engine_diesel_loop.ogg`, `engine_highrev_loop.ogg`), real CC0 rain drops (`weather_rain_drops.ogg`), night nature ambience (`ambience_night_nature.ogg`), thunder/collision impacts (`sfx_thunder_impact.ogg`, `sfx_collision_thump.ogg`), UI press SFX, and licensed racing music. *(Physical handset speaker listening test: `NOT TESTED`.)* |
-| **Phase 6 — Realistic Driving, Physics, Cameras & Controls** | **PASS** | `cannon-es` `RaycastVehicle` physics with 8-category upgrades, automatic/manual shifting, drifting, handbrake, nitro, headlights, brake lights, reverse lights, amber turn indicators, unobstructed Cockpit Camera (`v12_04_cockpit_camera.png`), Third-Person Chase, Hood, Cinematic cameras, keyboard/gamepad/Android touch controls. |
-| **Phase 7 — Complete Game Content Preserved** | **PASS** | 120 distinct missions across 10 categories (3–5 lap races), 6 multi-race Championships, Open World Free Drive, 28-Vehicle Garage & 8-stat Tuning, Game Library, Player Profile, Daily Rewards, Settings, Multiplayer Lobby & Rooms, SQLite WAL persistence, Guest & Email Auth — all verified passing (`npm test` 7/7, `npm run test:multiplayer` 8/8). |
-| **Phase 8 — 500–700 MB Genuine Content Architecture** | **PASS** | **Core Offline Content:** `181.53 MiB` (`190,348,000+ B`) bundled offline inside the **`161.53 MiB`** signed APK. **3 Real Downloadable 4K HD Expansion Packs** (`public/assets/hd-packs-manifest.json`, live CORS streaming via `AssetPackManager.ts` into offline Cache API with progress bar, `navigator.storage.estimate()` check, cancel & uninstall): **`496.16 MiB`** (30× 4K Poly Haven PBR biome textures, 6× 4K HDRIs, 15× 2K/4K photogrammetry cliff/boulder files). **Combined Genuine Content Library = `677.68 MiB`** (zero dummy padding, zero duplicates). |
-| **Phase 9 — Production Web (Vercel) & Signed Android APK v1.2.0** | **PASS** | Deployed all 135 production files (`184 MB`) to https://mobeen-drive-open-world.vercel.app (`dpl_b36X5fjNRJvghtAMtryDZUrxuW8L`). Built signed Android Release APK v1.2.0 (`versionCode 3`, `com.mobeendigitalsolutions.mobeendrive`, preserved release keystore, `apksigner verify` PASSED v2, `169,373,655 bytes` / `161.53 MiB`). Uploaded to Google Drive and verified `HTTP/2 200` + exact `Content-Length: 169373655`. |
-| **Phase 10 — Visual & Gameplay Browser QA** | **PASS** | `tests/realistic_visual_qa.py` passed with `0` failed assets, `0` page errors, `50` unique 3D/PBR/HDRI/Audio assets loaded, live driving physics verified (`44–48 FPS`), and all 6 rendered screenshots inspected in [`docs/REALISTIC_VISUAL_QA.md`](REALISTIC_VISUAL_QA.md). |
-| **Google OAuth 2.0 Live Sign-In** | **EXTERNAL SETUP REQUIRED** | Code & Web/Android redirect handlers complete; requires live `GOOGLE_OAUTH_CLIENT_ID` & `GOOGLE_OAUTH_CLIENT_SECRET`. |
-| **Live Email Delivery (Resend)** | **EXTERNAL SETUP REQUIRED** | `server/mailer.mjs` integrated with Resend API; requires live `RESEND_API_KEY` & verified `EMAIL_FROM`. |
-| **Persistent Public HTTPS/WSS Multiplayer Host** | **EXTERNAL SETUP REQUIRED** | Authoritative SQLite WAL + WebSocket server passes 2P+18AI & 6P+14AI tests locally (`render.yaml` & `server/.env.example` ready); requires Render/Railway/VPS hosting credentials. |
-| **Physical Android Handset Install & Thermal Benchmark** | **NOT TESTED** | No physical Android handset (`adb devices` empty) is attached to this remote Linux VM. |
-| **Unity / Unreal / Godot Native Engine** | **BLOCKED** | Not installed in this Linux container; Three.js `v0.174.0` + `cannon-es` + Capacitor 7 Android WebGL stack used and documented transparently. |
+- **Selected Engine:** Three.js `0.172.0` + `cannon-es` `0.20.0` + React `19` + Vite `6.4.6` + Capacitor `7.1.2` Android Native Runtime + Node.js WebSocket/SQLite WAL Multiplayer Server.
+- **Local Offline Rendering Pipeline:** `GLTFLoader`, `DRACOLoader`, `KTX2Loader`, `PMREMGenerator`, `ACESFilmicToneMapping`, and locally bundled Draco & Basis Universal WASM decoders inside `public/libs/` (zero external CDN dependency for core gameplay).
+- **Backup & Release Preservation:** Verified pre-edit v1.2.0 snapshot preserved in `.backups/v1.2.0-pre-v1.3.0-backup/`. Previous signed releases (`v1.0.0`, `v1.1.0`, `v1.2.0`) and signing keystore (`builds/mobeen-drive-release.jks`) preserved untouched.
+- **Note on Gameplay Video Input:** No user-uploaded gameplay video file was present in `/home/antigravity/upload` (directory absent in this VM). All visual fixes were independently verified against live rendered Playwright captures in `docs/screenshots/v13_*.png`.
 
 ---
 
-## Exact Delivery Metrics Summary
+## 2. Master Feature & Testing Status Matrix
 
-### 1. Vehicles & Open World
-- **Selectable Vehicles:** **28 genuinely distinct realistic GLB vehicles** (3 starters + 25 unlockables; 0 toy Kenney models; 0 duplicates)
-- **Open-World Map:** `4,000 m × 4,000 m` chunk-streamed world (`16` biomes, `16×16` chunks, Poly Haven PBR maps, 9 Poly Haven HDRIs, real 3D architectural & tree GLBs, bridges, tunnels, petrol stations, garages, `virtual_city.glb` plaza)
-- **Career Content:** **120 distinct missions** across 10 categories (3–5 lap multi-lap races) + **6 multi-race Championships**
-
-### 2. Asset & Package Sizes (Zero Padding, 100% Genuine Content)
-- **Core Bundled Uncompressed Assets (`public/assets` + `public/libs`):** **`181.53 MiB`**
-- **Signed Android Release APK v1.2.0:** **`169,373,655 bytes` (`161.53 MiB`)**
-- **3 Integrated Real Downloadable 4K HD Expansion Packs (`hd-packs-manifest.json`):** **`496.16 MiB`**
-  - `pack-4k-biome-pbr` (30× 4K Poly Haven PBR maps): `302.72 MiB`
-  - `pack-4k-sky-hdri` (6× 4K Poly Haven HDRIs): `131.79 MiB`
-  - `pack-4k-photogrammetry` (15× 2K/4K Poly Haven photogrammetry cliff/boulder files): `61.66 MiB`
-- **Combined Genuine Game Content Library:** **`677.68 MiB`** (within 500–700 MB target)
-
-### 3. Signed Android Release APK v1.2.0 Details
-- **Application ID:** `com.mobeendigitalsolutions.mobeendrive`
-- **Version:** `1.2.0` (`versionCode 3`)
-- **Android SDK:** `minSdkVersion 31` (Android 12) → `targetSdkVersion 35` (Android 15/16 compatible)
-- **Signing Verification:** `/opt/android-sdk/build-tools/33.0.2/apksigner verify --verbose` → **Verifies (APK Signature Scheme v2: true, 1 signer, preserved keystore)**
-- **Exact File Size:** `169,373,655 bytes` (`161.53 MiB`)
-- **SHA-256:** `bc65af96c9983b9f1c6dbe245f50f16e58866ae2f3a6dc34cc6530cda26c90bc`
-- **Verified Download Page:** https://drive.google.com/file/d/1oFdPFWRr7KAtKpxaE8u5_zkBlSPI0xO4/view?usp=sharing
-- **Verified Direct Download:** https://drive.usercontent.google.com/download?id=1oFdPFWRr7KAtKpxaE8u5_zkBlSPI0xO4&export=download&confirm=t
-
-### 4. Automated Test & Deployment Evidence
-- `npm test` (`tests/game-core.test.ts`): **7 / 7 PASS**
-- `npm run test:multiplayer` (`tests/multiplayer-integration.mjs`): **8 / 8 PASS** (SQLite WAL restart persistence, permanent `TOKEN_SECRET`, email registration/verification/migration/logout/reset, anti-cheat HTTP 422/409, 2P+18AI & 6P+14AI WebSocket sync)
-- `npm run build` (`tsc --noEmit && vite build`): **PASS (0 errors)**
-- `tests/realistic_visual_qa.py` (Local & Live Vercel WebGL QA): **PASS (0 page errors, 0 failed assets, 44–48 FPS)**
-- **Live Vercel URL:** https://mobeen-drive-open-world.vercel.app (`dpl_b36X5fjNRJvghtAMtryDZUrxuW8L`)
+| Feature / Requirement | Status | Evidence |
+| :--- | :---: | :--- |
+| **TypeScript Type Check (`npx tsc --noEmit`)** | **PASS** | 0 errors on final codebase. |
+| **Production Vite Build (`npm run build`)** | **PASS** | Built cleanly in `4.70s` (`dist/`, 165 files deployed to Vercel). |
+| **Core Physics & Economy Unit Tests (`npm test`)** | **PASS** | `tests/game-core.test.ts` — **7/7 tests passed** (56 vehicles, 120 sequential missions, 6 championships, forward `+Z` / reverse `-Z` physics across hatchback/SUV/hypercar, anti-cheat duplicate reward guard). |
+| **Multiplayer, SQLite WAL & Auth Integration (`npm run test:multiplayer`)** | **PASS** | `tests/multiplayer-integration.mjs` — **8/8 tests passed** (SQLite WAL persistence across restart, permanent `TOKEN_SECRET`, email registration/verification/password reset, guest-to-account migration, session logout revocation, server anti-cheat reward validation, 2-player 4-lap + 18 AI sync, 6-player 5-lap + 14 AI sync & 7-player cap). |
+| **Zero-Overlap Lobby Dashboard (`1280×720`, `854×393`, `800×360`)** | **PASS** | Verified `overlaps: []` across all 3 resolutions (`v13_02`, `v13_02b`, `v13_02c`); all 9 nav items + coins + XP/level + settings + logout fit cleanly. |
+| **3D Dealership Showroom (360°, Zoom, Front/Rear/Side/Interior)** | **PASS** | Enclosed showroom hall, reflective porcelain floor, `MOBEEN DRIVE` feature wall, LED pillars, studio softboxes, illuminated turntable (`v13_02`, `v13_03`, `v13_05`). |
+| **56 Distinct Licensed Realistic GLB Vehicles & Garage Browser** | **PASS** | 56 unique GLB models (0 duplicates, 0 toy cars), large `<`/`>` arrows, 14 category filters (`v13_03`, `v13_03b`). |
+| **Store Live 3D Vehicle Previews, Coin Unlocking & Purchase History** | **PASS** | Clicking any locked car loads its real 3D GLB; insufficient-coins check + Daily Reward claim + `-8,500 C` purchase of `Volt Compact EV-RS` recorded in `PURCHASE HISTORY` and unlocked in Garage/Open World (`v13_05`, `v13_05b`). |
+| **Live 3D Vehicle Customization & 8-Category Tuning** | **PASS** | Paint, metallic/matte/chrome/carbon finishes, liveries, rims, GT wing, forged carbon widebody kit, rear diffuser, tint, headlights, neon underglow visibly rendered on 3D car (`v13_04`, `v13_06`). |
+| **Critical Physics Fix — GAS Moves Forward (`+Z`) & REVERSE Moves Backward (`-Z`)** | **PASS** | Verified both in `vitest` (`7/7`) and live 3D WebGL gameplay (`pos.z` advancing strictly `+Z` in Gear 1 with `vel.z > +3.8 m/s`, `REV` engaging Gear `R` and moving strictly `-Z`). |
+| **Three Mobile Steering Modes (Buttons, Steering Wheel, Tilt/Gyro + Calibration)** | **PASS** | All 3 modes switch cleanly in Settings without WebGL loss (`v13_06`, `v13_07`, `v13_07b`) plus Android `854×393` HUD (`v13_10`). |
+| **True 3D Cockpit Interior, Animated Driver Hands, Live Gauges & Free-Look** | **PASS** | Visually verified across 2 distinct vehicles (`Mobeen Apex RS Hatchback` + `Khyber Trail 4x4 SUV`): gloved hands gripping wheel, ~90° real-time wheel & IK arm turn sync, live RPM/Speed/Gear/Nitro cluster, GPS nav display, clear windshield, smooth Free-Look Right & Rear Seats, zero clipping (`v13_08`–`v13_08f`). |
+| **Realistic Mountain Switchback Roads & Enriched 16-Biome Open World** | **PASS** | Winding Karakoram Switchback highway with cliffside steel guardrails, hairpin chevrons, spruce pine forest, Poly Haven PBR rock slopes (`v13_09`, 44 FPS) + Metropolis Boulevard skyscrapers, petrol stations, palm trees, lamps & traffic (`v13_06`). |
+| **120 Progressive Missions & 6 Championships** | **PASS** | Verified only Mission 1 (`Karakoram Mobeen Grand Circuit (3L)`) is initially unlocked (`1/120`); sequential unlock enforced. |
+| **Original Metallic 3D Emblem & Android Adaptive Icons/Splash** | **PASS** | Applied across Intro (`v13_01`), Auth, Lobby, web favicon, Android `mipmap-*` launcher/adaptive icons, and Android `drawable*` splash screens. |
+| **Minimum 700 MB Genuine Game Content Target** | **PASS** | **929.39 MiB (974.54 MB)** total genuine usable content (`232.60 MiB` core bundled offline + `696.79 MiB` across 4 verified CC0 4K Poly Haven downloadable offline packs). Zero padding or dummy files. |
+| **Live Vercel Production Deployment & Live Browser QA** | **PASS** | Deployed `165` production files to https://mobeen-drive-open-world.vercel.app (`dpl_ur6Mp7fxkpfBLpBuLbHVEwjwqPRD`); live Playwright QA passed with `0` errors, `0` failed requests, `56` garage vehicles, `120` progressive missions (`live_v13_lobby.png`). |
+| **Signed Android Release APK v1.3.0 Build & Signature Verification** | **PASS** | `builds/MOBEEN-DRIVE-OPEN-WORLD-v1.3.0.apk` built in `37s`, verified via `apksigner verify` (v2 scheme, preserved signing certificate) and `aapt2 dump badging`. |
+| **Verified Public APK Download Link (Google Drive)** | **PASS** | Uploaded `217,115,765` bytes (`1CwFVl2LQJumJNTB7HqzIkLZ-NST8sNnk`), set public `anyoneWithLink` reader permission, verified HTTP/2 303 download redirect. |
+| **Physical Android Device Installation & Gameplay Test** | **NOT TESTED** | No physical Android handset (`adb` device) is connected to this remote cloud VM. |
+| **Rewarded Ads Live Payouts (Google AdMob)** | **EXTERNAL SETUP REQUIRED** | UI honestly displays `EXTERNAL SETUP REQUIRED`; requires real AdMob App ID, Rewarded Ad Unit ID, and `@capacitor-community/admob` production credentials. Never simulates fake ad rewards. |
+| **Google Sign-In Live OAuth Consent** | **EXTERNAL SETUP REQUIRED** | Full OAuth button, callback handler, and server verification route are implemented; requires Google Cloud OAuth Client IDs (Web + Android SHA-1 `52:ca:cd:a3:ae:d4:b0:33:2a:ac:57:e1:95:6b:59:35:d5:ca:ad:27`) configured in environment variables. |
+| **Public Persistent WSS Multiplayer & SMTP Email Hosting** | **EXTERNAL SETUP REQUIRED** | Authoritative SQLite WAL server (`server/index.mjs`), Dockerfile, and `render.yaml` are production-ready and passed all 8 local multi-client tests; deploying the persistent WebSocket backend and configuring SMTP (`SMTP_HOST/USER/PASS`) requires user hosting/SMTP credentials. |
 
 ---
 
-**CREATED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS**
+## 3. Signed Android APK v1.3.0 Verification Details
+
+| Field | Verified Value |
+| :--- | :--- |
+| **Local Path** | `/home/antigravity/Sardar980/mobeen-drive-open-world/builds/MOBEEN-DRIVE-OPEN-WORLD-v1.3.0.apk` |
+| **Package ID** | `com.mobeendigitalsolutions.mobeendrive` |
+| **Version Name / Code** | `1.3.0` / `versionCode 4` |
+| **Min SDK / Target SDK** | API `31` (Android 12) / API `35` (Android 15–16) |
+| **Exact APK Size** | **`217,115,765` bytes** (`207.06 MiB` / `217.12 MB`) |
+| **Total Usable Content (Core + 4K Packs)** | **`974,537,943` bytes** (`929.39 MiB` / `974.54 MB`) |
+| **APK SHA-256 Checksum** | `79d9428b107781d2c8cb47487162bcc1762a5ae7d16ae5380ab30a2ca832b4c5` |
+| **APK Signature Verification** | `Verifies` (`APK Signature Scheme v2: true`) |
+| **Signing Certificate DN** | `CN=Sardar Mobeen, OU=Mobeen Digital Solutions, O=Mobeen Digital Solutions, L=Islamabad, ST=ICT, C=PK` |
+| **Signing Certificate SHA-256** | `9a2edac30598de4024a920c04e54907e99e45c004c7918be3694fec7f966d1f2` |
+| **Preserved Previous Builds** | `v1.0.0` (19.27 MiB), `v1.1.0` (45.88 MiB), `v1.2.0` (161.53 MiB), `mobeen-drive-release.jks` |
+| **Google Drive View Link** | https://drive.google.com/file/d/1CwFVl2LQJumJNTB7HqzIkLZ-NST8sNnk/view?usp=sharing |
+| **Google Drive Direct Download** | https://drive.google.com/uc?export=download&id=1CwFVl2LQJumJNTB7HqzIkLZ-NST8sNnk |
+
+---
+
+## 4. Remaining External Setup Requirements
+
+1. **Google AdMob Rewarded Ads:** Create an AdMob app for `com.mobeendigitalsolutions.mobeendrive`, add a Rewarded Ad Unit ID, install `@capacitor-community/admob`, and configure server-side SSV callback verification.
+2. **Google OAuth Credentials:** Register Web & Android OAuth 2.0 Client IDs in Google Cloud Console using signing SHA-1 `52:ca:cd:a3:ae:d4:b0:33:2a:ac:57:e1:95:6b:59:35:d5:ca:ad:27` and set `VITE_GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_ID`.
+3. **Public Multiplayer Backend + SMTP:** Deploy `server/index.mjs` using the included `render.yaml` / `Dockerfile` with a persistent disk volume, permanent `TOKEN_SECRET`, and `SMTP_*` env vars, then set `VITE_MULTIPLAYER_URL` to the public `wss://` endpoint.
+4. **Physical Android Handset Verification:** Download `MOBEEN-DRIVE-OPEN-WORLD-v1.3.0.apk` from Google Drive and install on a target Android 12–16 device (e.g., Infinix Smart 7/8/9, Tecno, Vivo, Oppo) to test touch/gyroscope feel and thermal/FPS behavior on real hardware.

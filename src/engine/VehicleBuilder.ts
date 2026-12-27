@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  BodyKitStyle,
   DriverCharacter,
   HeadlightTint,
   RimStyle,
@@ -8,6 +9,7 @@ import {
   VehicleSpec,
 } from '../types/game';
 import { AssetManager } from './AssetManager';
+import { buildFullCockpitRig, CockpitRig } from './CockpitInteriorBuilder';
 import { createLiveryTexture } from './ProceduralTextures';
 
 export interface BuiltVehicleRig {
@@ -15,6 +17,7 @@ export interface BuiltVehicleRig {
   chassisVisual: THREE.Group;
   wheels: THREE.Object3D[]; // [FL, FR, RL, RR]
   steeringWheel: THREE.Object3D | null;
+  cockpitSocket: THREE.Object3D;
   headlightMats: THREE.MeshStandardMaterial[];
   taillightMats: THREE.MeshStandardMaterial[];
   reverseLightMats: THREE.MeshStandardMaterial[];
@@ -32,6 +35,17 @@ export interface BuiltVehicleRig {
   cockpitAnchor: THREE.Vector3;
   hoodAnchor: THREE.Vector3;
   usesExternalWheelTransform: boolean;
+  setCockpitMode: (enabled: boolean) => void;
+  updateCockpit: (
+    speedKmh: number,
+    rpm: number,
+    maxRpm: number,
+    gear: number,
+    nitro: number,
+    steerRad: number,
+    zoneName: string,
+    unit: 'KMH' | 'MPH'
+  ) => void;
   applyCustomization: (cust: VehicleCustomization, assets: AssetManager) => void;
   setLightsState: (
     headlightsOn: boolean,
@@ -90,10 +104,78 @@ function buildSpoilerMesh(style: SpoilerStyle, width: number, color: string, car
   return g;
 }
 
-/**
- * Builds realistic spinning PBR multi-spoke alloy rim & ventilated brake disc assemblies
- * for single-mesh PBR CC0 vehicles so wheels visually spin and glint at speed.
- */
+function buildBodyKitMesh(
+  style: BodyKitStyle,
+  width: number,
+  length: number,
+  groundClearance: number,
+  color: string,
+  carbonMap: THREE.Texture
+): THREE.Group {
+  const g = new THREE.Group();
+  if (style === 'stock') return g;
+
+  const carbonMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1e293b,
+    map: carbonMap,
+    metalness: 0.45,
+    roughness: 0.26,
+    clearcoat: 0.9,
+  });
+  const bodyAccent = new THREE.MeshPhysicalMaterial({
+    color,
+    metalness: 0.82,
+    roughness: 0.18,
+    clearcoat: 1.0,
+  });
+
+  const baseY = -groundClearance - 0.08;
+
+  // Front aerodynamic carbon splitter
+  const frontSplitter = new THREE.Mesh(new THREE.BoxGeometry(width * 1.03, 0.045, 0.32), carbonMat);
+  frontSplitter.position.set(0, baseY, length * 0.47);
+  g.add(frontSplitter);
+
+  // Side aerodynamic skirts
+  for (const sx of [-1, 1]) {
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.055, length * 0.54), carbonMat);
+    skirt.position.set(sx * (width * 0.48), baseY, 0);
+    g.add(skirt);
+  }
+
+  // Rear carbon diffuser with fins
+  const diffuser = new THREE.Mesh(new THREE.BoxGeometry(width * 0.88, 0.09, 0.20), carbonMat);
+  diffuser.position.set(0, baseY + 0.02, -length * 0.47);
+  g.add(diffuser);
+  for (let i = -2; i <= 2; i++) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.12, 0.24), carbonMat);
+    fin.position.set(i * width * 0.14, baseY + 0.01, -length * 0.48);
+    g.add(fin);
+  }
+
+  // Widebody flared carbon-fiber wheel arch fenders & front dive-planes
+  if (style === 'widebody') {
+    for (const sx of [-1, 1]) {
+      for (const sz of [length * 0.29, -length * 0.29]) {
+        const arch = new THREE.Mesh(
+          new THREE.TorusGeometry(0.38, 0.055, 8, 18, Math.PI),
+          carbonMat
+        );
+        arch.rotation.y = Math.PI / 2;
+        arch.position.set(sx * (width * 0.50), baseY + 0.22, sz);
+        g.add(arch);
+      }
+      // Front bumper canards
+      const canard = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.028, 0.24), carbonMat);
+      canard.position.set(sx * (width * 0.49), baseY + 0.14, length * 0.43);
+      canard.rotation.z = sx * 0.28;
+      g.add(canard);
+    }
+  }
+  void bodyAccent;
+  return g;
+}
+
 function buildAlloySpinnerWheel(
   radius: number,
   rimStyle: RimStyle,
@@ -101,13 +183,14 @@ function buildAlloySpinnerWheel(
   sideSign: number
 ): THREE.Group {
   const wheel = new THREE.Group();
-  const rimR = radius * 0.68;
-  const spokeCount = rimStyle === 'mesh_gt' ? 10 : rimStyle === 'beadlock_offroad' ? 6 : 5;
+  const rimR = radius * 0.72;
+  const spokeCount =
+    rimStyle === 'mesh_gt' ? 10 : rimStyle === 'carbon_aero' ? 8 : rimStyle === 'beadlock_offroad' ? 6 : 5;
   const rimMat = new THREE.MeshPhysicalMaterial({
-    color: rimColor,
-    metalness: 0.92,
-    roughness: 0.16,
-    clearcoat: 0.8,
+    color: rimStyle === 'carbon_aero' ? '#1e293b' : rimColor,
+    metalness: rimStyle === 'carbon_aero' ? 0.55 : 0.92,
+    roughness: rimStyle === 'carbon_aero' ? 0.26 : 0.15,
+    clearcoat: 0.85,
   });
   const discMat = new THREE.MeshStandardMaterial({
     color: 0x94a3b8,
@@ -120,20 +203,18 @@ function buildAlloySpinnerWheel(
     roughness: 0.3,
   });
 
-  // Outer lip ring
-  const lip = new THREE.Mesh(new THREE.TorusGeometry(rimR, 0.018, 8, 20), rimMat);
+  const lip = new THREE.Mesh(new THREE.TorusGeometry(rimR, rimStyle === 'deep_dish' ? 0.026 : 0.018, 8, 22), rimMat);
   lip.rotation.y = Math.PI / 2;
   lip.position.x = sideSign * 0.02;
   wheel.add(lip);
 
-  // Center hub
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(rimR * 0.26, rimR * 0.26, 0.035, 14), rimMat);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(rimR * 0.26, rimR * 0.26, 0.036, 14), rimMat);
   hub.rotation.z = Math.PI / 2;
-  hub.position.x = sideSign * 0.015;
+  hub.position.x = sideSign * 0.016;
   wheel.add(hub);
 
-  // Radial spokes
-  const spokeGeo = new THREE.BoxGeometry(0.022, rimR * 0.88, 0.032);
+  const spokeW = rimStyle === 'beadlock_offroad' ? 0.044 : 0.028;
+  const spokeGeo = new THREE.BoxGeometry(0.022, rimR * 0.88, spokeW);
   for (let i = 0; i < spokeCount; i++) {
     const angle = (i / spokeCount) * Math.PI * 2;
     const spoke = new THREE.Mesh(spokeGeo, rimMat);
@@ -142,10 +223,9 @@ function buildAlloySpinnerWheel(
     wheel.add(spoke);
   }
 
-  // Ventilated brake rotor + red performance caliper tucked just inside spokes
   const rotor = new THREE.Mesh(new THREE.CylinderGeometry(rimR * 0.72, rimR * 0.72, 0.016, 18), discMat);
   rotor.rotation.z = Math.PI / 2;
-  rotor.position.x = -sideSign * 0.025;
+  rotor.position.x = -sideSign * 0.024;
   wheel.add(rotor);
 
   const caliper = new THREE.Mesh(new THREE.BoxGeometry(0.04, rimR * 0.42, rimR * 0.22), caliperMat);
@@ -153,80 +233,6 @@ function buildAlloySpinnerWheel(
   wheel.add(caliper);
 
   return wheel;
-}
-
-function buildCockpitInterior(spec: VehicleSpec, driver?: DriverCharacter): { group: THREE.Group; steeringWheel: THREE.Object3D } {
-  const g = new THREE.Group();
-  const { width, height, length } = spec.dimensions;
-  const leatherMat = new THREE.MeshStandardMaterial({ color: 0x131720, roughness: 0.72, metalness: 0.14 });
-  const carbonTrim = new THREE.MeshStandardMaterial({ color: 0x263142, metalness: 0.75, roughness: 0.26 });
-  const dashY = height * 0.46;
-  const dashZ = length * 0.13;
-
-  // Sculpted dashboard console & center tunnel
-  const dash = new THREE.Mesh(new THREE.BoxGeometry(width * 0.68, 0.21, 0.36), leatherMat);
-  dash.position.set(0, dashY, dashZ);
-  g.add(dash);
-
-  const consoleTunnel = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, length * 0.32), carbonTrim);
-  consoleTunnel.position.set(0, dashY - 0.16, dashZ - length * 0.14);
-  g.add(consoleTunnel);
-
-  // Digital OLED tachometer / navigation display
-  const cluster = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.36, 0.11),
-    new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
-  );
-  cluster.position.set(-width * 0.18, dashY + 0.055, dashZ - 0.185);
-  cluster.rotation.y = Math.PI;
-  g.add(cluster);
-
-  const infotain = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.24, 0.12),
-    new THREE.MeshBasicMaterial({ color: 0x0ea5e9 })
-  );
-  infotain.position.set(0, dashY + 0.04, dashZ - 0.185);
-  infotain.rotation.y = Math.PI;
-  g.add(infotain);
-
-  // Live Rotating 3D Performance Steering Wheel
-  const steer = new THREE.Group();
-  steer.position.set(-width * 0.18, dashY + 0.06, dashZ - 0.23);
-  steer.rotation.x = -0.32;
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.021, 10, 22), leatherMat);
-  const topMarker = new THREE.Mesh(
-    new THREE.BoxGeometry(0.025, 0.032, 0.032),
-    new THREE.MeshBasicMaterial({ color: 0xef4444 })
-  );
-  topMarker.position.set(0, 0.145, 0);
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.04, 12), carbonTrim);
-  hub.rotation.x = Math.PI / 2;
-  const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.028, 0.024), carbonTrim);
-  steer.add(ring, topMarker, hub, spoke);
-  g.add(steer);
-
-  // Twin bolstered racing seats
-  for (const sx of [-width * 0.18, width * 0.18]) {
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.48, 0.09), leatherMat);
-    seat.position.set(sx, dashY + 0.04, dashZ - 0.56);
-    seat.rotation.x = -0.18;
-    g.add(seat);
-  }
-
-  // Seated Driver Helmet & Racing Suit tucked back against seat headrest (clear of cockpit camera)
-  const suitMat = new THREE.MeshStandardMaterial({ color: driver?.suitColor ?? '#dc2626', roughness: 0.62 });
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.22, 6, 10), suitMat);
-  torso.position.set(-width * 0.18, dashY + 0.02, dashZ - 0.56);
-  g.add(torso);
-
-  const helmet = new THREE.Mesh(
-    new THREE.SphereGeometry(0.11, 14, 12),
-    new THREE.MeshPhysicalMaterial({ color: 0x0f172a, metalness: 0.55, roughness: 0.18, clearcoat: 1.0 })
-  );
-  helmet.position.set(-width * 0.18, dashY + 0.28, dashZ - 0.56);
-  g.add(helmet);
-
-  return { group: g, steeringWheel: steer };
 }
 
 export function buildVehicleRig(
@@ -240,7 +246,12 @@ export function buildVehicleRig(
   const chassisVisual = new THREE.Group();
   root.add(chassisVisual);
 
+  const exteriorGroup = new THREE.Group();
+  exteriorGroup.name = 'exterior_vehicle_group';
+  chassisVisual.add(exteriorGroup);
+
   const wheels: THREE.Object3D[] = [];
+  const spinnerSlots: Array<{ group: THREE.Group; side: number }> = [];
   const headlightMats: THREE.MeshStandardMaterial[] = [];
   const taillightMats: THREE.MeshStandardMaterial[] = [];
   const reverseLightMats: THREE.MeshStandardMaterial[] = [];
@@ -251,6 +262,7 @@ export function buildVehicleRig(
   const smokePuffs: THREE.Mesh[] = [];
   let steeringWheel: THREE.Object3D | null = null;
   let spoilerGroup: THREE.Group | null = null;
+  let bodyKitGroup: THREE.Group | null = null;
   let neonLight: THREE.PointLight | null = null;
   let neonPlane: THREE.Mesh | null = null;
   let headlightSpotLeft: THREE.SpotLight | null = null;
@@ -314,7 +326,14 @@ export function buildVehicleRig(
   taillightMats.push(primaryTaillightMat);
   reverseLightMats.push(reverseMat);
 
-  // Look up cached realistic GLB model (fallback to realistic starter hot-hatch while lazy-loading)
+  // Full AAA 3D Cockpit Interior + Hood + Animated Hands (shown cleanly when in Cockpit Camera / Interior Inspect)
+  const cockpitRig: CockpitRig = buildFullCockpitRig(spec, customization.color, driver);
+  cockpitRig.root.position.y = -groundClearance - 0.12;
+  cockpitRig.root.visible = false;
+  chassisVisual.add(cockpitRig.root);
+  bodyMaterials.push(...cockpitRig.hoodMaterials);
+
+  // Look up cached realistic GLB model
   const gltf =
     assets.getCachedGLB(spec.glbPath) ??
     assets.getCachedGLB('./assets/models/vehicles/mobeen_hot_hatch.glb') ??
@@ -323,18 +342,15 @@ export function buildVehicleRig(
   if (gltf) {
     const model = gltf.scene.clone(true);
 
-    // Apply model-specific forward alignment so front always faces +Z
     if (spec.glbRotationY !== undefined) {
       model.rotation.y = spec.glbRotationY;
     }
 
-    // Auto-normalize bounding box to match spec.dimensions.length and sit cleanly grounded
     model.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(model);
     const size = new THREE.Vector3();
     box.getSize(size);
 
-    // Auto-rotate if X axis is significantly longer than Z axis and no explicit rotation was specified
     if (spec.glbRotationY === undefined && size.x > size.z * 1.15) {
       model.rotation.y = Math.PI / 2;
       model.updateMatrixWorld(true);
@@ -346,7 +362,6 @@ export function buildVehicleRig(
     const scaleFactor = length / measuredLen;
     model.scale.multiplyScalar(scaleFactor);
 
-    // Recompute grounded offset after scaling so tyres kiss the road cleanly
     model.updateMatrixWorld(true);
     const scaledBox = new THREE.Box3().setFromObject(model);
     const scaledCenter = new THREE.Vector3();
@@ -355,7 +370,6 @@ export function buildVehicleRig(
     model.position.z -= scaledCenter.z;
     model.position.y -= scaledBox.min.y + groundClearance + 0.18;
 
-    // Bind / upgrade PBR materials for automotive clearcoat realism & customization
     model.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
@@ -366,7 +380,6 @@ export function buildVehicleRig(
         const oName = obj.name.toLowerCase();
 
         if (spec.modelType === 'glb_pbr_cc0') {
-          // Preserve real photographic PBR BaseColor + Normal + Roughness maps while upgrading to physical automotive clearcoat
           const upgraded = new THREE.MeshPhysicalMaterial({
             color: new THREE.Color('#ffffff'),
             map: origMat?.map ?? null,
@@ -375,9 +388,9 @@ export function buildVehicleRig(
             metalnessMap: origMat?.metalnessMap ?? null,
             metalness: Math.max(0.28, origMat?.metalness ?? 0.35),
             roughness: Math.min(0.45, origMat?.roughness ?? 0.32),
-            clearcoat: 0.92,
-            clearcoatRoughness: 0.08,
-            envMapIntensity: 1.55,
+            clearcoat: 0.94,
+            clearcoatRoughness: 0.07,
+            envMapIntensity: 1.6,
           });
           mesh.material = upgraded;
           pbrTexturedMaterials.push(upgraded);
@@ -397,12 +410,11 @@ export function buildVehicleRig(
         } else if (mName.includes('projector') || mName.includes('headlight') || oName === 'lights') {
           mesh.material = primaryHeadlightMat;
         } else if (origMat && origMat.isMeshStandardMaterial) {
-          origMat.envMapIntensity = 1.45;
+          origMat.envMapIntensity = 1.5;
         }
       }
     });
 
-    // Discover native articulated wheel nodes (Ferrari 458, Mercedes 300 SL, Vintage GP, etc.)
     const findWheel = (patterns: string[]): THREE.Object3D | null => {
       let found: THREE.Object3D | null = null;
       model.traverse((o) => {
@@ -420,7 +432,6 @@ export function buildVehicleRig(
     if (wFL && wFR && wRL && wRR) {
       wheels.push(wFL, wFR, wRL, wRR);
     } else {
-      // Attach slim recessed spinning hub discs aligned tightly inside existing wheel arches
       const wheelY = -groundClearance - 0.18 + wheelRadius;
       const halfTrack = trackWidth * 0.455;
       const halfBase = wheelbase * 0.48;
@@ -431,14 +442,17 @@ export function buildVehicleRig(
         [halfTrack, wheelY, -halfBase, 1],
       ];
       for (const [wx, wy, wz, side] of positions) {
-        const spinner = buildAlloySpinnerWheel(wheelRadius * 0.65, customization.rimStyle, customization.rimColor, side);
-        spinner.position.set(wx, wy, wz);
-        chassisVisual.add(spinner);
-        wheels.push(spinner);
+        const slot = new THREE.Group();
+        slot.position.set(wx, wy, wz);
+        slot.add(buildAlloySpinnerWheel(wheelRadius * 0.65, customization.rimStyle, customization.rimColor, side));
+        exteriorGroup.add(slot);
+        wheels.push(slot);
+        spinnerSlots.push({ group: slot, side });
       }
     }
 
     steeringWheel =
+      cockpitRig.steeringWheel ??
       model.getObjectByName('steering_wheel') ??
       model.getObjectByName('InteriorSteeringWheel01') ??
       null;
@@ -459,21 +473,13 @@ export function buildVehicleRig(
       );
       aoMesh.rotation.x = -Math.PI / 2;
       aoMesh.position.y = -groundClearance - 0.16;
-      chassisVisual.add(aoMesh);
+      exteriorGroup.add(aoMesh);
     }
 
-    chassisVisual.add(model);
+    exteriorGroup.add(model);
   }
 
-  // Augment cockpit interior (dashboard, live rotating steering wheel, seats, driver) for Cockpit Camera
-  if (!spec.hasNativeInterior) {
-    const interior = buildCockpitInterior(spec, driver);
-    interior.group.position.y = -groundClearance - 0.14;
-    chassisVisual.add(interior.group);
-    if (!steeringWheel) steeringWheel = interior.steeringWheel;
-  }
-
-  // Sleek additive LED glow halos tucked flush to front/rear light clusters (only glow when actively lit; zero protruding blocks)
+  // Flush brake/reverse/indicator glow halos
   const lightY = Math.max(0.10, height * 0.22 - groundClearance * 0.25);
   const glowHalos: { head: THREE.Mesh[]; tail: THREE.Mesh[]; rev: THREE.Mesh[]; indL: THREE.Mesh[]; indR: THREE.Mesh[] } = {
     head: [],
@@ -485,27 +491,21 @@ export function buildVehicleRig(
   const haloGeo = new THREE.PlaneGeometry(0.24, 0.08);
   const indGeo = new THREE.PlaneGeometry(0.11, 0.055);
   for (const sx of [-1, 1]) {
-    const hlGlow = new THREE.Mesh(haloGeo, primaryHeadlightMat);
-    hlGlow.position.set(sx * width * 0.30, lightY, length * 0.485);
-    hlGlow.visible = false;
-    chassisVisual.add(hlGlow);
-    glowHalos.head.push(hlGlow);
-
     const tlGlow = new THREE.Mesh(haloGeo, primaryTaillightMat);
     tlGlow.rotation.y = Math.PI;
     tlGlow.position.set(sx * width * 0.30, lightY + 0.03, -length * 0.485);
     tlGlow.visible = false;
-    chassisVisual.add(tlGlow);
+    exteriorGroup.add(tlGlow);
     glowHalos.tail.push(tlGlow);
 
     const revGlow = new THREE.Mesh(indGeo, reverseMat);
     revGlow.rotation.y = Math.PI;
     revGlow.position.set(sx * width * 0.16, lightY, -length * 0.488);
     revGlow.visible = false;
-    chassisVisual.add(revGlow);
+    exteriorGroup.add(revGlow);
     glowHalos.rev.push(revGlow);
 
-    const indMat = sx < 0 ? indicatorLeftMat : indicatorRightMat;
+    const indMat = sx < 0 ? indicatorRightMat : indicatorLeftMat;
     const indF = new THREE.Mesh(indGeo, indMat);
     indF.position.set(sx * width * 0.38, lightY - 0.01, length * 0.478);
     indF.visible = false;
@@ -513,15 +513,18 @@ export function buildVehicleRig(
     indR.rotation.y = Math.PI;
     indR.position.set(sx * width * 0.38, lightY - 0.01, -length * 0.478);
     indR.visible = false;
-    chassisVisual.add(indF, indR);
-    if (sx < 0) glowHalos.indL.push(indF, indR);
-    else glowHalos.indR.push(indF, indR);
+    exteriorGroup.add(indF, indR);
+    if (sx < 0) glowHalos.indR.push(indF, indR);
+    else glowHalos.indL.push(indF, indR);
   }
 
-  // Optional rear spoiler mount
+  // Rear Spoiler & Aerodynamic Body Kit mounts
   spoilerGroup = new THREE.Group();
   spoilerGroup.position.set(0, height * 0.45, -length * 0.44);
-  chassisVisual.add(spoilerGroup);
+  exteriorGroup.add(spoilerGroup);
+
+  bodyKitGroup = new THREE.Group();
+  exteriorGroup.add(bodyKitGroup);
 
   // Nitro exhaust flames
   const flameMat = new THREE.MeshBasicMaterial({
@@ -537,11 +540,11 @@ export function buildVehicleRig(
     const flame = new THREE.Mesh(flameGeo, flameMat);
     flame.position.set(fx, -0.05, -length * 0.54);
     flame.visible = false;
-    chassisVisual.add(flame);
+    exteriorGroup.add(flame);
     nitroFlames.push(flame);
   }
 
-  // Engine Damage Smoke Puffs (shown when damagePercent >= 35%)
+  // Engine damage smoke puffs
   const smokeMat = new THREE.MeshBasicMaterial({
     color: 0x334155,
     transparent: true,
@@ -553,7 +556,7 @@ export function buildVehicleRig(
     const puff = new THREE.Mesh(smokeGeo, smokeMat);
     puff.position.set((i - 1.5) * 0.14, height * 0.36 + i * 0.2, length * 0.34);
     puff.visible = false;
-    chassisVisual.add(puff);
+    exteriorGroup.add(puff);
     smokePuffs.push(puff);
   }
 
@@ -563,7 +566,7 @@ export function buildVehicleRig(
     new THREE.MeshBasicMaterial({
       color: 0x00e5ff,
       transparent: true,
-      opacity: 0.38,
+      opacity: 0.42,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
@@ -572,25 +575,25 @@ export function buildVehicleRig(
   neonPlane.rotation.x = -Math.PI / 2;
   neonPlane.position.y = -groundClearance - 0.14;
   neonPlane.visible = false;
-  chassisVisual.add(neonPlane);
+  exteriorGroup.add(neonPlane);
 
   if (enableSpotlights) {
     neonLight = new THREE.PointLight(0x00e5ff, 0, 7.5);
     neonLight.position.set(0, -0.14, 0);
     chassisVisual.add(neonLight);
 
-    headlightSpotLeft = new THREE.SpotLight(hlColor, 0, 80, Math.PI / 5.2, 0.55, 1.35);
-    headlightSpotLeft.position.set(-width * 0.32, 0.22, length * 0.46);
+    headlightSpotLeft = new THREE.SpotLight(hlColor, 0, 85, Math.PI / 5.2, 0.55, 1.3);
+    headlightSpotLeft.position.set(width * 0.32, 0.26, length * 0.46);
     const targetL = new THREE.Object3D();
-    targetL.position.set(-width * 0.32, -0.45, length * 0.5 + 20);
+    targetL.position.set(width * 0.32, -0.45, length * 0.5 + 24);
     chassisVisual.add(targetL);
     headlightSpotLeft.target = targetL;
     chassisVisual.add(headlightSpotLeft);
 
-    headlightSpotRight = new THREE.SpotLight(hlColor, 0, 80, Math.PI / 5.2, 0.55, 1.35);
-    headlightSpotRight.position.set(width * 0.32, 0.22, length * 0.46);
+    headlightSpotRight = new THREE.SpotLight(hlColor, 0, 85, Math.PI / 5.2, 0.55, 1.3);
+    headlightSpotRight.position.set(-width * 0.32, 0.26, length * 0.46);
     const targetR = new THREE.Object3D();
-    targetR.position.set(width * 0.32, -0.45, length * 0.5 + 20);
+    targetR.position.set(-width * 0.32, -0.45, length * 0.5 + 24);
     chassisVisual.add(targetR);
     headlightSpotRight.target = targetR;
     chassisVisual.add(headlightSpotRight);
@@ -603,7 +606,6 @@ export function buildVehicleRig(
     const liveryTex = spec.supports.livery && cust.livery !== 'none' ? createLiveryTexture(cust.color, cust.livery) : null;
     currentLiveryTex = liveryTex;
 
-    // Multi-material showcase vehicles (Ferrari, CarConcept, Mercedes 300SL, BMW M4)
     for (const mat of bodyMaterials) {
       if (liveryTex) {
         mat.map = liveryTex;
@@ -636,14 +638,12 @@ export function buildVehicleRig(
       mat.needsUpdate = true;
     }
 
-    // Photorealistic single-mesh PBR CC0 vehicles — preserve original detail map while allowing subtle color tint & finish tuning
     const isDefaultColor = cust.color.toLowerCase() === spec.defaultColor.toLowerCase();
     for (const pmat of pbrTexturedMaterials) {
-      if (isDefaultColor) {
+      if (isDefaultColor && !liveryTex) {
         pmat.color.set('#ffffff');
       } else {
-        // Blend user paint hue softly so headlights, grille, windows, and tyres remain natural
-        const blended = new THREE.Color('#ffffff').lerp(new THREE.Color(cust.color), 0.58);
+        const blended = new THREE.Color('#ffffff').lerp(new THREE.Color(cust.color), 0.65);
         pmat.color.copy(blended);
       }
       if (cust.finish === 'matte') {
@@ -652,7 +652,7 @@ export function buildVehicleRig(
         pmat.clearcoat = 0.05;
       } else if (cust.finish === 'chrome') {
         pmat.metalness = 0.92;
-        pmat.roughness = 0.10;
+        pmat.roughness = 0.08;
         pmat.clearcoat = 1.0;
       } else if (cust.finish === 'carbon') {
         pmat.metalness = 0.45;
@@ -660,8 +660,8 @@ export function buildVehicleRig(
         pmat.clearcoat = 0.85;
       } else {
         pmat.metalness = 0.36;
-        pmat.roughness = 0.26;
-        pmat.clearcoat = 0.95;
+        pmat.roughness = 0.24;
+        pmat.clearcoat = 0.96;
       }
       pmat.needsUpdate = true;
     }
@@ -685,7 +685,7 @@ export function buildVehicleRig(
       if (hasNeon) (neonPlane.material as THREE.MeshBasicMaterial).color.set(cust.neon);
     }
     if (neonLight) {
-      neonLight.intensity = hasNeon ? 3.8 : 0;
+      neonLight.intensity = hasNeon ? 4.2 : 0;
       if (hasNeon) neonLight.color.set(cust.neon);
     }
 
@@ -693,9 +693,27 @@ export function buildVehicleRig(
       spoilerGroup.clear();
       spoilerGroup.add(buildSpoilerMesh(cust.spoiler, width, cust.color, am.proceduralTextures.carbonMap));
     }
+
+    if (bodyKitGroup && spec.supports.bodyKit) {
+      bodyKitGroup.clear();
+      bodyKitGroup.add(
+        buildBodyKitMesh(cust.bodyKit, width, length, groundClearance, cust.color, am.proceduralTextures.carbonMap)
+      );
+    }
+
+    // Update visible alloy wheel rim designs & colors
+    for (const slot of spinnerSlots) {
+      slot.group.clear();
+      slot.group.add(buildAlloySpinnerWheel(wheelRadius * 0.65, cust.rimStyle, cust.rimColor, slot.side));
+    }
   };
 
   applyCustomization(customization, assets);
+
+  const setCockpitMode = (enabled: boolean) => {
+    exteriorGroup.visible = !enabled;
+    cockpitRig.root.visible = enabled;
+  };
 
   const setLightsState = (
     headlightsOn: boolean,
@@ -705,20 +723,18 @@ export function buildVehicleRig(
     steerSignal = 0
   ) => {
     for (const hlm of headlightMats) hlm.emissiveIntensity = headlightsOn ? 2.8 : 0.7;
-    if (headlightSpotLeft) headlightSpotLeft.intensity = headlightsOn ? 26 : 0;
-    if (headlightSpotRight) headlightSpotRight.intensity = headlightsOn ? 26 : 0;
+    if (headlightSpotLeft) headlightSpotLeft.intensity = headlightsOn ? 28 : 0;
+    if (headlightSpotRight) headlightSpotRight.intensity = headlightsOn ? 28 : 0;
 
     for (const tlm of taillightMats) tlm.emissiveIntensity = braking ? 3.8 : headlightsOn ? 1.5 : 0.55;
     for (const rlm of reverseLightMats) rlm.emissiveIntensity = reversing ? 3.4 : 0.0;
 
-    // Blink turn indicators when turning sharply (|steerSignal| > 0.45)
     const blinkOn = Math.floor(performance.now() / 320) % 2 === 0;
     const leftBlink = steerSignal > 0.45 && blinkOn;
     const rightBlink = steerSignal < -0.45 && blinkOn;
     indicatorLeftMat.emissiveIntensity = leftBlink ? 3.2 : 0.0;
     indicatorRightMat.emissiveIntensity = rightBlink ? 3.2 : 0.0;
 
-    for (const m of glowHalos.head) m.visible = false; // Show spotlights & native lenses cleanly without floating strips
     for (const m of glowHalos.tail) m.visible = braking;
     for (const m of glowHalos.rev) m.visible = reversing;
     for (const m of glowHalos.indL) m.visible = leftBlink;
@@ -750,6 +766,7 @@ export function buildVehicleRig(
     chassisVisual,
     wheels,
     steeringWheel,
+    cockpitSocket: cockpitRig.cockpitSocket,
     headlightMats,
     taillightMats,
     reverseLightMats,
@@ -764,14 +781,17 @@ export function buildVehicleRig(
     bodyMaterials,
     pbrTexturedMaterials,
     glassMaterials,
-    cockpitAnchor: new THREE.Vector3(-width * 0.18, height * 0.44, length * 0.05),
-    hoodAnchor: new THREE.Vector3(0, height * 0.42, length * 0.28),
+    cockpitAnchor: cockpitRig.cockpitSocket.position.clone().add(cockpitRig.root.position),
+    hoodAnchor: new THREE.Vector3(0, height * 0.48, length * 0.24),
     usesExternalWheelTransform: false,
+    setCockpitMode,
+    updateCockpit: cockpitRig.updateTelemetry,
     applyCustomization,
     setLightsState,
     setDamageVisual,
     dispose: () => {
       currentLiveryTex?.dispose();
+      cockpitRig.dispose();
     },
   };
 }
