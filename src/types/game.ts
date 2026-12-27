@@ -68,11 +68,12 @@ export interface VehicleSpec {
   starter: boolean;
   price: number;
   description: string;
-  modelType: 'glb_ferrari' | 'glb_truck' | 'glb_kenney' | 'glb_khronos';
+  modelType: 'glb_ferrari' | 'glb_khronos' | 'glb_showcase' | 'glb_pbr_cc0';
   glbPath: string;
   glbLicense: string;
   glbSource: string;
   glbRotationY?: number;
+  triangles?: number;
   hasNativeInterior?: boolean;
   bodyArchetype?:
     | 'hatchback'

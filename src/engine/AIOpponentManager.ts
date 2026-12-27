@@ -88,11 +88,20 @@ export class AIOpponentManager {
     const rightX = Math.cos(baseHeading);
     const rightZ = -Math.sin(baseHeading);
 
-    // Use lightweight preloaded Kenney CC0 GLB vehicles for AI pack (smooth FPS even with 18 AI)
-    const aiPool = VEHICLES.filter((v) => v.modelType === 'glb_kenney');
+    // Use preloaded realistic PBR CC0 GLB vehicles for the AI grid (zero toy models, smooth multi-car FPS)
+    const preloadedAiIds = new Set([
+      'mobeen-gt-hatch',
+      'valkyrie-78-classic',
+      'khyber-trail-suv',
+      'dominator-v8-muscle',
+      'huracan-v10-supercar',
+      'alpine-wrc-rally',
+      'ferrari-458-italia',
+    ]);
+    const aiPool = VEHICLES.filter((v) => preloadedAiIds.has(v.id));
 
     for (let i = 0; i < actualCount; i++) {
-      const spec = bossName && i === 0 ? aiPool[aiPool.length - 1] : aiPool[(i * 3 + 1) % aiPool.length];
+      const spec = bossName && i === 0 ? aiPool[aiPool.length - 1] : aiPool[(i * 2 + 1) % aiPool.length];
       const cust = getDefaultCustomization(spec);
       const rig = buildVehicleRig(spec, cust, assets, undefined, false);
 

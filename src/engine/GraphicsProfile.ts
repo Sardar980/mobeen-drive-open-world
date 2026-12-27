@@ -45,7 +45,7 @@ export const GRAPHICS_CONFIGS: Record<GraphicsTier, GraphicsConfig> = {
     shadowMapSize: 1024,
     antialias: true,
     drawDistance: 720,
-    chunkRadius: 2,
+    chunkRadius: 1,
     vegetationScale: 0.65,
     maxAI: 10,
     weatherParticles: 650,

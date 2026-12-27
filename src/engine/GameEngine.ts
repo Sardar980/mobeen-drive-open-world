@@ -360,7 +360,7 @@ export class GameEngine {
     this.aiManager.clear();
     this.clearRemotePlayers();
 
-    this.weatherSystem.setWeather(opts.weather, opts.timeOfDay);
+    this.setWeatherAndTime(opts.weather, opts.timeOfDay);
     this.audio.setEngineType(spec.engineSound);
 
     const zone = getZoneById(opts.zoneId);
@@ -450,6 +450,20 @@ export class GameEngine {
 
   public setWeatherAndTime(weather: WeatherType, timeOfDay: TimeOfDay): void {
     this.weatherSystem.setWeather(weather, timeOfDay);
+    const key =
+      weather === 'storm' || weather === 'heavy_rain' || weather === 'fog'
+        ? 'storm'
+        : timeOfDay === 'night'
+          ? 'night'
+          : timeOfDay === 'sunset' || timeOfDay === 'sunrise'
+            ? 'sunset'
+            : 'day';
+    const env = this.assets.envMaps.get(key) ?? this.assets.envMap;
+    if (env) {
+      this.worldScene.environment = env;
+      this.worldScene.background = env;
+      this.worldScene.backgroundBlurriness = weather === 'fog' || weather === 'storm' ? 0.18 : 0.02;
+    }
   }
 
   public cycleCamera(): CameraMode {
@@ -644,7 +658,7 @@ export class GameEngine {
 
       const nightFactor = this.weatherSystem.getNightFactor();
       const headlightsOn = nightFactor > 0.3 || this.weatherSystem.weather === 'fog' || this.weatherSystem.weather === 'storm';
-      this.playerRig.setLightsState(headlightsOn, snap.braking, snap.reversing, snap.nitroActive);
+      this.playerRig.setLightsState(headlightsOn, snap.braking, snap.reversing, snap.nitroActive, input.steer);
       this.playerRig.setDamageVisual(snap.damagePercent, dt);
 
       if (snap.gear !== this.lastGear && snap.gear > 0) this.audio.playGearShift();

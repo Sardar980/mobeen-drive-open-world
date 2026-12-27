@@ -3,6 +3,7 @@ import { GLTFLoader, GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { createProceduralTextureSet, ProceduralTextureSet } from './ProceduralTextures';
 
 export interface AssetLoadProgress {
@@ -12,6 +13,27 @@ export interface AssetLoadProgress {
   stage: string;
 }
 
+export interface PBRMaterialMaps {
+  map: THREE.Texture | null;
+  normalMap: THREE.Texture | null;
+  roughnessMap: THREE.Texture | null;
+}
+
+const PBR_BIOME_IDS = [
+  'asphalt_02',
+  'asphalt_pit_lane',
+  'asphalt_snow',
+  'aerial_grass_rock',
+  'aerial_rocks_02',
+  'aerial_sand',
+  'aerial_mud_1',
+  'brick_pavement',
+  'concrete_floor_02',
+  'snow_02',
+] as const;
+
+export type PBRBiomeTexId = (typeof PBR_BIOME_IDS)[number];
+
 export class AssetManager {
   private gltfLoader: GLTFLoader;
   private dracoLoader: DRACOLoader;
@@ -19,10 +41,12 @@ export class AssetManager {
   private rgbeLoader: RGBELoader;
   private textureLoader: THREE.TextureLoader;
   private pmrem: THREE.PMREMGenerator;
+  private anisotropy: number;
 
   private gltfCache = new Map<string, GLTF>();
   private inFlight = new Map<string, Promise<GLTF | null>>();
   private textureCache = new Map<string, THREE.Texture>();
+  public pbrSets = new Map<string, PBRMaterialMaps>();
   public envMap: THREE.Texture | null = null;
   public envMaps = new Map<string, THREE.Texture>();
   public proceduralTextures: ProceduralTextureSet;
@@ -30,6 +54,8 @@ export class AssetManager {
   public runtimeLoadLog: Array<{ path: string; ok: boolean; note?: string }> = [];
 
   constructor(renderer: THREE.WebGLRenderer, anisotropy = 4) {
+    this.anisotropy = Math.min(anisotropy, renderer.capabilities.getMaxAnisotropy());
+
     this.dracoLoader = new DRACOLoader();
     this.dracoLoader.setDecoderPath('./libs/draco/gltf/');
     this.dracoLoader.setDecoderConfig({ type: 'wasm' });
@@ -41,72 +67,101 @@ export class AssetManager {
     this.gltfLoader = new GLTFLoader();
     this.gltfLoader.setDRACOLoader(this.dracoLoader);
     this.gltfLoader.setKTX2Loader(this.ktx2Loader);
+    this.gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 
     this.rgbeLoader = new RGBELoader();
     this.textureLoader = new THREE.TextureLoader();
     this.pmrem = new THREE.PMREMGenerator(renderer);
     this.pmrem.compileEquirectangularShader();
 
-    this.proceduralTextures = createProceduralTextureSet(anisotropy);
+    this.proceduralTextures = createProceduralTextureSet(this.anisotropy);
   }
 
   /**
-   * Real asynchronous preload of HDRIs, PBR textures, starter GLBs, flagship Ferrari GLB,
-   * city architectural GLB, and driver models. Heavy secondary GLBs load lazily on demand
-   * with full caching to keep startup fast on 2–4 GB Android phones.
+   * Real asynchronous preload of Poly Haven HDRIs, Poly Haven PBR biome textures,
+   * 3 realistic starter GLB vehicles, flagship showcase GLBs, realistic 3D architectural
+   * landmarks & trees, and driver character models. Secondary vehicles stream lazily on demand.
    */
   public async preloadCoreAssets(onProgress?: (p: AssetLoadProgress) => void): Promise<void> {
     const tasks: Array<{ label: string; run: () => Promise<void> }> = [
       {
-        label: 'Compiling HDRI Reflections (Sunset / City / Alpine)',
+        label: 'Compiling Poly Haven HDRI Sky & Studio Reflections',
         run: async () => {
-          await this.loadEnvMap('sunset', './assets/env/venice_sunset_1k.hdr');
-          this.envMap = this.envMaps.get('sunset') ?? null;
-          void this.loadEnvMap('city', './assets/env/pedestrian_overpass_1k.hdr');
-          void this.loadEnvMap('mountain', './assets/env/quarry_01_1k.hdr');
+          await Promise.all([
+            this.loadEnvMap('sunset', './assets/env/sunset_puresky_1k.hdr'),
+            this.loadEnvMap('day', './assets/env/day_puresky_1k.hdr'),
+          ]);
+          this.envMap = this.envMaps.get('sunset') ?? this.envMaps.get('day') ?? null;
+          // Background-warm secondary atmospheric HDRIs
+          void this.loadEnvMap('night', './assets/env/night_city_1k.hdr');
+          void this.loadEnvMap('mountain', './assets/env/alpine_forest_1k.hdr');
+          void this.loadEnvMap('storm', './assets/env/storm_overcast_1k.hdr');
         },
       },
       {
-        label: 'Loading PBR Terrain, Brick & Water Normal Maps',
+        label: 'Loading Poly Haven CC0 PBR Road, Terrain & Water Maps',
         run: async () => {
           await Promise.all([
             this.loadTexture('./assets/textures/waternormals.jpg', false, 6, 6),
-            this.loadTexture('./assets/textures/grass_albedo.jpg', true, 16, 16),
-            this.loadTexture('./assets/textures/brick_diffuse.jpg', true, 2, 2),
-            this.loadTexture('./assets/textures/brick_bump.jpg', false, 2, 2),
             this.loadTexture('./assets/textures/ferrari_ao.png', false, 1, 1),
+            this.loadPBRSet('asphalt_02', 4, 24),
+            this.loadPBRSet('aerial_grass_rock', 8, 8),
+            this.loadPBRSet('aerial_rocks_02', 6, 6),
+            this.loadPBRSet('aerial_sand', 8, 8),
+            this.loadPBRSet('snow_02', 8, 8),
           ]);
+          // Background-warm secondary biome PBR sets
+          void this.loadPBRSet('asphalt_pit_lane', 4, 24);
+          void this.loadPBRSet('asphalt_snow', 4, 24);
+          void this.loadPBRSet('aerial_mud_1', 6, 6);
+          void this.loadPBRSet('brick_pavement', 6, 6);
+          void this.loadPBRSet('concrete_floor_02', 6, 6);
         },
       },
       {
-        label: 'Loading 3 Starter GLB Vehicles (Hatchback, Sport Sedan, SUV)',
+        label: 'Loading 3 Realistic Starter GLB Vehicles (Hot Hatch, Fastback, 4x4 SUV)',
         run: async () => {
           await Promise.all([
-            this.loadGLB('./assets/models/vehicles/hatchbackSports.glb'),
-            this.loadGLB('./assets/models/vehicles/sedanSports.glb'),
-            this.loadGLB('./assets/models/vehicles/suv.glb'),
+            this.loadGLB('./assets/models/vehicles/mobeen_hot_hatch.glb'),
+            this.loadGLB('./assets/models/vehicles/sovereign_fastback_sedan.glb'),
+            this.loadGLB('./assets/models/vehicles/khyber_trail_suv.glb'),
           ]);
         },
       },
       {
-        label: 'Decoding Flagship Supercar & Utility GLBs (Draco WASM)',
+        label: 'Decoding Flagship Supercar & AI Fleet GLBs (Draco + Meshopt)',
         run: async () => {
           await Promise.all([
             this.loadGLB('./assets/models/ferrari.glb'),
-            this.loadGLB('./assets/models/delivery_truck.glb'),
-            this.loadGLB('./assets/models/vehicles/police.glb'),
-            this.loadGLB('./assets/models/vehicles/race.glb'),
+            this.loadGLB('./assets/models/vehicles/dominator_hellcat_muscle.glb'),
+            this.loadGLB('./assets/models/vehicles/huracan_v10_supercar.glb'),
+            this.loadGLB('./assets/models/vehicles/alpine_wrc_rally.glb'),
           ]);
         },
       },
       {
-        label: 'Loading City Landmark & Driver Character GLBs',
+        label: 'Loading Realistic 3D City Buildings, Petrol Stations, Trees & Drivers',
         run: async () => {
           await Promise.all([
+            this.loadGLB('./assets/models/env/modern_gas_station.glb'),
+            this.loadGLB('./assets/models/env/auto_repair_garage.glb'),
+            this.loadGLB('./assets/models/env/glass_office_building.glb'),
+            this.loadGLB('./assets/models/env/apartment_tower_block.glb'),
+            this.loadGLB('./assets/models/env/kanal_modern_house.glb'),
+            this.loadGLB('./assets/models/env/tree_spruce.glb'),
+            this.loadGLB('./assets/models/env/tree_palm.glb'),
+            this.loadGLB('./assets/models/env/street_lamp.glb'),
             this.loadGLB('./assets/models/world/virtual_city.glb'),
             this.loadGLB('./assets/models/driver_male.glb'),
             this.loadGLB('./assets/models/driver_female.glb'),
           ]);
+          // Background-warm secondary landmark GLBs
+          void this.loadGLB('./assets/models/env/art_deco_skyscraper.glb');
+          void this.loadGLB('./assets/models/env/heritage_villa.glb');
+          void this.loadGLB('./assets/models/env/shophouse_row.glb');
+          void this.loadGLB('./assets/models/env/traffic_light.glb');
+          void this.loadGLB('./assets/models/env/tree_oak.glb');
+          void this.loadGLB('./assets/models/nature/boulder_01/boulder_01_1k.gltf');
         },
       },
     ];
@@ -116,7 +171,24 @@ export class AssetManager {
       onProgress?.({ loaded: i, total, percent: Math.round((i / total) * 100), stage: tasks[i].label });
       await tasks[i].run();
     }
-    onProgress?.({ loaded: total, total, percent: 100, stage: 'Engine & 21-Vehicle GLB Pipeline Ready' });
+    onProgress?.({ loaded: total, total, percent: 100, stage: 'AAA Realistic 28-Vehicle & Open-World Pipeline Ready' });
+  }
+
+  public async loadPBRSet(id: string, repX = 6, repY = 6): Promise<PBRMaterialMaps> {
+    if (this.pbrSets.has(id)) return this.pbrSets.get(id)!;
+    const base = `./assets/textures/pbr/${id}`;
+    const [map, normalMap, roughnessMap] = await Promise.all([
+      this.loadTexture(`${base}/diff.jpg`, true, repX, repY),
+      this.loadTexture(`${base}/nor.jpg`, false, repX, repY),
+      this.loadTexture(`${base}/rough.jpg`, false, repX, repY),
+    ]);
+    const set: PBRMaterialMaps = { map, normalMap, roughnessMap };
+    this.pbrSets.set(id, set);
+    return set;
+  }
+
+  public getPBRSet(id: string): PBRMaterialMaps | null {
+    return this.pbrSets.get(id) ?? null;
   }
 
   public async loadEnvMap(key: string, path: string): Promise<THREE.Texture | null> {
@@ -165,6 +237,7 @@ export class AssetManager {
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
       tex.repeat.set(repX, repY);
+      tex.anisotropy = this.anisotropy;
       if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
       this.textureCache.set(path, tex);
       this.runtimeLoadLog.push({ path, ok: true });
@@ -183,6 +256,7 @@ export class AssetManager {
     this.proceduralTextures.dispose();
     this.textureCache.forEach((t) => t.dispose());
     this.textureCache.clear();
+    this.pbrSets.clear();
     this.envMaps.forEach((e) => e.dispose());
     this.envMaps.clear();
     this.pmrem.dispose();

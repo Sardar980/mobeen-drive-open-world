@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -8,15 +8,23 @@ import {
   Flag,
   HardDrive,
   Library,
-  Lock,
   Map,
+  Trash2,
   Trophy,
   User,
+  XCircle,
 } from 'lucide-react';
 import { WORLD_ZONES } from '../data/biomes';
 import { DRIVERS } from '../data/drivers';
 import { CHAMPIONSHIPS, MISSIONS } from '../data/missions';
 import { VEHICLES } from '../data/vehicles';
+import {
+  AssetPackManager,
+  HDPackDef,
+  HDPacksManifest,
+  PackDownloadProgress,
+  StorageCheckResult,
+} from '../services/AssetPackManager';
 import { PlayerProfile } from '../types/game';
 
 interface Props {
@@ -29,41 +37,30 @@ interface Props {
 
 type LibTab = 'vehicles' | 'tracks' | 'championships' | 'drivers' | 'packs';
 
-const ASSET_PACKS = [
+const CORE_BUNDLED_MODULES = [
   {
     id: 'core-vehicles-glb',
-    name: 'Core 21-Vehicle Licensed GLB Pack',
-    sizeMb: 21.1,
-    status: 'INSTALLED',
-    desc: 'All 21 individual GLB models (Ferrari 458 Draco, Khronos Concept Hypercar, Classic Roadster, Cesium Truck, 17 Kenney CC0 vehicles).',
+    name: '28 Realistic Licensed GLB Vehicles (Zero Toy Models)',
+    sizeMiB: 74.6,
+    desc: 'Ferrari 458 Italia (358k tris), Khronos Concept Hypercar (213k), Mercedes 300 SL Gullwing (145k), BMW M4 Competition (92k), Vintage GP Racer (48k) + 23 visually-verified realistic PBR CC0 vehicles.',
   },
   {
-    id: 'world-hdri-pbr',
-    name: 'Open-World PBR Textures, VirtualCity GLB & 3x HDRI Pack',
-    sizeMb: 12.8,
-    status: 'INSTALLED',
-    desc: 'Venice Sunset, Pedestrian Overpass & Quarry HDRIs, VirtualCity architectural plaza, grass/brick/water normal maps.',
+    id: 'core-env-models',
+    name: 'Realistic 3D Architectural, Trees & Photogrammetry Nature Pack',
+    sizeMiB: 45.4,
+    desc: 'Modern Petrol Station, Auto Repair Garage, Glass Office Tower, Art Deco Skyscraper, Apartment Block, 1-Kanal House, Heritage Villa, Shophouse Row, Spruce/Palm/Oak Trees, Street Lamps, VirtualCity & Poly Haven Boulders.',
   },
   {
-    id: 'audio-music-pack',
-    name: 'Licensed OGG Soundtrack & UI Audio Pack',
-    sizeMb: 6.8,
-    status: 'INSTALLED',
-    desc: 'Racing soundtrack, lobby music, victory cue, and UI sound effects integrated into AudioEngine.',
+    id: 'core-pbr-hdri',
+    name: 'Poly Haven CC0 PBR Biome Textures & 9 Sky HDRIs',
+    sizeMiB: 38.2,
+    desc: '10 Poly Haven 1K Diffuse+Normal+Roughness biome PBR sets (Asphalt, Pit Lane, Snow, Mountain Rock, Desert Sand, Mud, Brick, Concrete) + 9 HDRI reflection domes.',
   },
   {
-    id: 'draco-basis-decoders',
-    name: 'Offline Draco WASM & Basis KTX2 Decoders',
-    sizeMb: 2.5,
-    status: 'INSTALLED',
-    desc: 'Bundled locally inside public/libs/ for 100% offline mobile & desktop 3D decoding.',
-  },
-  {
-    id: 'ultra-4k-dlc',
-    name: 'Optional 4K Ultra Environment & Multi-Track DLC Pack (Delivery Mode B)',
-    sizeMb: 520.0,
-    status: 'DOWNLOADABLE',
-    desc: 'Optional high-resolution expansion architecture (compact APK + downloadable packs comparison in docs/ASSET_INVENTORY.md). Requires external CDN hosting.',
+    id: 'core-audio-libs',
+    name: 'Genuine Recorded CC0 Engine/Weather Audio & Offline Decoders',
+    sizeMiB: 23.3,
+    desc: '4 real CC0 vehicle motor loops, rain drops, night nature ambience, thunder & collision impacts, licensed racing soundtrack, plus offline Draco, Meshopt & Basis WASM decoders.',
   },
 ];
 
@@ -75,7 +72,57 @@ export const LibraryScreen: React.FC<Props> = ({
   onFastTravel,
 }) => {
   const [tab, setTab] = useState<LibTab>('vehicles');
+  const [manifest, setManifest] = useState<HDPacksManifest | null>(null);
+  const [storage, setStorage] = useState<StorageCheckResult | null>(null);
+  const [installedIds, setInstalledIds] = useState<string[]>(() => AssetPackManager.getInstalledPackIds());
+  const [activeProgress, setActiveProgress] = useState<Record<string, PackDownloadProgress>>({});
+  const [packMessages, setPackMessages] = useState<Record<string, string>>({});
+
   const completedMissions = Object.keys(profile.completedMissions).length;
+
+  useEffect(() => {
+    void AssetPackManager.loadManifest().then((m) => setManifest(m));
+    void AssetPackManager.checkStorage().then((s) => setStorage(s));
+  }, []);
+
+  const refreshStorage = () => {
+    void AssetPackManager.checkStorage().then((s) => setStorage(s));
+  };
+
+  const handleDownloadPack = async (pack: HDPackDef) => {
+    setPackMessages((prev) => ({ ...prev, [pack.id]: 'Starting download...' }));
+    const res = await AssetPackManager.downloadPack(pack, (p) => {
+      setActiveProgress((prev) => ({ ...prev, [pack.id]: p }));
+    });
+    setActiveProgress((prev) => {
+      const next = { ...prev };
+      delete next[pack.id];
+      return next;
+    });
+    if (res.ok) {
+      setInstalledIds(AssetPackManager.getInstalledPackIds());
+      setPackMessages((prev) => ({ ...prev, [pack.id]: 'Installed & cached offline!' }));
+    } else {
+      setPackMessages((prev) => ({ ...prev, [pack.id]: res.error || 'Download failed' }));
+    }
+    refreshStorage();
+  };
+
+  const handleCancelPack = (packId: string) => {
+    AssetPackManager.cancelDownload(packId);
+  };
+
+  const handleRemovePack = async (pack: HDPackDef) => {
+    await AssetPackManager.removePack(pack);
+    setInstalledIds(AssetPackManager.getInstalledPackIds());
+    setPackMessages((prev) => ({ ...prev, [pack.id]: 'Removed from offline cache.' }));
+    refreshStorage();
+  };
+
+  const installedHdMiB =
+    manifest?.packs
+      .filter((p) => installedIds.includes(p.id))
+      .reduce((sum, p) => sum + p.totalMiB, 0) ?? 0;
 
   return (
     <div className="full-screen-panel">
@@ -85,7 +132,7 @@ export const LibraryScreen: React.FC<Props> = ({
         </button>
         <div className="row-gap">
           <Library size={18} className="text-amber" />
-          <h2>MOBEEN DRIVE GAME LIBRARY & COLLECTION</h2>
+          <h2>MOBEEN DRIVE GAME LIBRARY &amp; COLLECTION</h2>
         </div>
         <div className="screen-tabs">
           <button className={tab === 'vehicles' ? 'active' : ''} onClick={() => setTab('vehicles')}>
@@ -124,10 +171,10 @@ export const LibraryScreen: React.FC<Props> = ({
                   <div className="mission-meta">
                     <span>{v.physics.maxSpeedKmh} km/h</span>
                     <span>{v.physics.drivetrain}</span>
-                    <span>{v.glbLicense.split(' ')[0]} GLB</span>
+                    <span>{v.triangles ? `${Math.round(v.triangles / 1000)}k tris` : 'PBR GLB'}</span>
                   </div>
                   <div className="store-card-foot">
-                    <span className="muted-sm">{v.glbPath.split('/').pop()}</span>
+                    <span className="muted-sm">{v.glbLicense.split(' ')[0]} · {v.glbPath.split('/').pop()}</span>
                     <button className="btn btn-sm btn-outline" onClick={onOpenGarage}>
                       {owned ? 'INSPECT IN GARAGE' : 'VIEW IN GARAGE'}
                     </button>
@@ -213,28 +260,93 @@ export const LibraryScreen: React.FC<Props> = ({
         )}
 
         {tab === 'packs' && (
-          <div className="store-grid">
-            {ASSET_PACKS.map((p) => {
-              const installed = p.status === 'INSTALLED';
-              return (
-                <div key={p.id} className="store-card glass-panel">
+          <div className="col-gap">
+            <div className="glass-panel" style={{ padding: '14px 18px', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 }}>
+              <div>
+                <strong>CORE OFFLINE CONTENT:</strong> {manifest?.coreBundledMiB.toFixed(1) ?? '181.5'} MiB Installed
+                <span className="muted-sm" style={{ marginLeft: 12 }}>
+                  + {installedHdMiB.toFixed(1)} MiB / {manifest?.hdPacksTotalMiB.toFixed(1) ?? '496.2'} MiB Optional 4K HD Packs
+                </span>
+              </div>
+              <div className="muted-sm">
+                <strong>TOTAL FULL LIBRARY:</strong> {manifest?.combinedTotalMiB.toFixed(1) ?? '677.7'} MiB
+                {storage?.supported ? ` · Device Free Storage: ${storage.availableMiB.toLocaleString()} MiB` : ''}
+              </div>
+            </div>
+
+            <div className="store-grid">
+              {CORE_BUNDLED_MODULES.map((m) => (
+                <div key={m.id} className="store-card glass-panel">
                   <div className="mission-card-head">
-                    <span className={`ownership-tag ${installed ? 'owned' : 'locked'}`}>
-                      {installed ? <><CheckCircle2 size={12} /> INSTALLED</> : <><Download size={12} /> OPTIONAL CDN PACK</>}
+                    <span className="ownership-tag owned">
+                      <CheckCircle2 size={12} /> INSTALLED OFFLINE
                     </span>
-                    <span className="tier-tag">{p.sizeMb.toFixed(1)} MB</span>
+                    <span className="tier-tag">{m.sizeMiB.toFixed(1)} MiB</span>
                   </div>
-                  <h4>{p.name}</h4>
-                  <p className="muted-sm">{p.desc}</p>
+                  <h4>{m.name}</h4>
+                  <p className="muted-sm">{m.desc}</p>
                   <div className="store-card-foot">
-                    <span className="muted-sm">
-                      {installed ? 'Bundled offline in app assets' : <><Lock size={12} /> External CDN setup required</>}
-                    </span>
-                    <Award size={15} className={installed ? 'text-emerald' : 'muted-sm'} />
+                    <span className="muted-sm">Bundled in Core APK &amp; Web App</span>
+                    <Award size={15} className="text-emerald" />
                   </div>
                 </div>
-              );
-            })}
+              ))}
+
+              {manifest?.packs.map((pack) => {
+                const isInstalled = installedIds.includes(pack.id);
+                const prog = activeProgress[pack.id];
+                const msg = packMessages[pack.id];
+                return (
+                  <div key={pack.id} className="store-card glass-panel">
+                    <div className="mission-card-head">
+                      <span className={`ownership-tag ${isInstalled ? 'owned' : 'locked'}`}>
+                        {isInstalled ? (
+                          <><CheckCircle2 size={12} /> CACHED OFFLINE</>
+                        ) : (
+                          <><Download size={12} /> 4K HD EXPANSION</>
+                        )}
+                      </span>
+                      <span className="tier-tag">{pack.totalMiB.toFixed(1)} MiB · {pack.fileCount} files</span>
+                    </div>
+                    <h4>{pack.title}</h4>
+                    <p className="muted-sm">{pack.description}</p>
+                    <div className="mission-meta">
+                      <span>License: {pack.license}</span>
+                      <span>Profile: {pack.recommendedTier}</span>
+                    </div>
+
+                    {prog && (
+                      <div style={{ margin: '8px 0' }}>
+                        <div className="stat-bar">
+                          <div className="stat-fill" style={{ width: `${prog.percent}%` }} />
+                        </div>
+                        <div className="muted-sm" style={{ marginTop: 4 }}>
+                          {prog.percent}% — {(prog.loadedBytes / (1024 * 1024)).toFixed(1)} / {pack.totalMiB.toFixed(1)} MiB ({prog.currentFileIndex}/{prog.totalFiles})
+                        </div>
+                      </div>
+                    )}
+                    {msg && !prog && <div className="muted-sm" style={{ marginTop: 4 }}>{msg}</div>}
+
+                    <div className="store-card-foot">
+                      {prog ? (
+                        <button className="btn btn-sm btn-outline" onClick={() => handleCancelPack(pack.id)}>
+                          <XCircle size={13} /> CANCEL
+                        </button>
+                      ) : isInstalled ? (
+                        <button className="btn btn-sm btn-outline" onClick={() => void handleRemovePack(pack)}>
+                          <Trash2 size={13} /> REMOVE PACK
+                        </button>
+                      ) : (
+                        <button className="btn btn-sm btn-cyan" onClick={() => void handleDownloadPack(pack)}>
+                          <Download size={13} /> DOWNLOAD
+                        </button>
+                      )}
+                      <span className="muted-sm">{isInstalled ? 'Offline Ready' : 'Wi-Fi Recommended'}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>

@@ -20,20 +20,43 @@ import {
   purchaseVehicle,
 } from '../src/services/StorageService';
 
-describe('MOBEEN DRIVE: OPEN WORLD v1.1 — Core Production Systems', () => {
-  it('provides 21 distinct GLB vehicles (3 unlocked starters + 18 unlockable) with every GLB file verified on disk', () => {
+describe('MOBEEN DRIVE: OPEN WORLD v1.2 — AAA Realistic Production Systems', () => {
+  it('provides 28 genuinely distinct high-detail realistic GLB vehicles (>=1MB each, zero Kenney toy models)', () => {
     expect(VEHICLES.length).toBeGreaterThanOrEqual(20);
-    expect(VEHICLES.length).toBe(21);
+    expect(VEHICLES.length).toBe(28);
     const starters = VEHICLES.filter((v) => v.starter);
     expect(starters.length).toBe(3);
-    expect(new Set(VEHICLES.map((v) => v.id)).size).toBe(21);
-    expect(new Set(VEHICLES.map((v) => v.glbPath)).size).toBe(21);
+    expect(new Set(VEHICLES.map((v) => v.id)).size).toBe(28);
+    expect(new Set(VEHICLES.map((v) => v.glbPath)).size).toBe(28);
 
     for (const v of VEHICLES) {
+      expect(v.glbSource.toLowerCase()).not.toContain('kenney');
       const absPath = path.join(process.cwd(), 'public', v.glbPath.replace(/^\.\//, ''));
       expect(fs.existsSync(absPath), `Missing GLB on disk: ${absPath}`).toBe(true);
-      expect(fs.statSync(absPath).size).toBeGreaterThan(10_000);
+      const buf = fs.readFileSync(absPath);
+      expect(buf.subarray(0, 4).toString('ascii'), `Invalid glTF magic: ${absPath}`).toBe('glTF');
+      expect(buf.length, `Model too small / low-poly: ${absPath}`).toBeGreaterThan(1_000_000);
     }
+
+    // Verify real environment GLBs, Poly Haven PBR maps, CC0 engine loops, and HD Packs manifest
+    const mustExist = [
+      'public/assets/models/env/modern_gas_station.glb',
+      'public/assets/models/env/glass_office_building.glb',
+      'public/assets/models/env/tree_spruce.glb',
+      'public/assets/models/nature/boulder_01/boulder_01_1k.gltf',
+      'public/assets/textures/pbr/asphalt_02/diff.jpg',
+      'public/assets/textures/pbr/asphalt_02/nor.jpg',
+      'public/assets/audio/engine_car_loop.ogg',
+      'public/assets/audio/engine_heavy_loop.ogg',
+      'public/assets/audio/weather_rain_drops.ogg',
+      'public/assets/hd-packs-manifest.json',
+    ];
+    for (const rel of mustExist) {
+      expect(fs.existsSync(path.join(process.cwd(), rel)), `Missing realistic asset: ${rel}`).toBe(true);
+    }
+    const hdManifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'public/assets/hd-packs-manifest.json'), 'utf8'));
+    expect(hdManifest.packs.length).toBe(3);
+    expect(hdManifest.combinedTotalMiB).toBeGreaterThan(500);
   });
 
   it('provides 8 tuning upgrade categories affecting effective stats', () => {
@@ -134,9 +157,9 @@ describe('MOBEEN DRIVE: OPEN WORLD v1.1 — Core Production Systems', () => {
     const rDup = applyValidatedReward(r1.profile, 'race:token-v11', 'Test Race', 10000, 600);
     expect(rDup.applied).toBe(false);
 
-    const buySedan = purchaseVehicle(r1.profile, 'sovereign-s5-sedan');
+    const buySedan = purchaseVehicle(r1.profile, 'volt-ev-hatch');
     expect(buySedan.ok).toBe(true);
-    expect(buySedan.profile.ownedVehicleIds).toContain('sovereign-s5-sedan');
+    expect(buySedan.profile.ownedVehicleIds).toContain('volt-ev-hatch');
 
     const upgRes = purchaseUpgrade(buySedan.profile, 'mobeen-gt-hatch', 'handling');
     expect(upgRes.ok).toBe(true);
