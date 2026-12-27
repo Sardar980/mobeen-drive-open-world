@@ -158,6 +158,9 @@ function serializeRoom(room) {
     timeOfDay: room.timeOfDay,
     laps: room.laps,
     aiCount: room.aiCount,
+    matchMode: room.matchMode || 'ffa',
+    teamFormat: room.teamFormat || '2v2',
+    maxHumans: room.maxHumans || 6,
     status: room.status,
     players: Array.from(room.players.values()).map((p) => ({
       id: p.id,
@@ -167,6 +170,7 @@ function serializeRoom(room) {
       ready: p.ready,
       isHost: p.id === room.hostId,
       connected: true,
+      team: p.team || 'A',
     })),
   };
 }
@@ -635,7 +639,10 @@ wss.on('connection', (ws) => {
     if (msg.type === 'create_room') {
       removeClientFromRoom(ws);
       const code = generateRoomCode();
-      const aiCount = Math.max(0, Math.min(18, Number(msg.aiCount) || 0));
+      const matchMode = msg.matchMode === 'team_battle' ? 'team_battle' : 'ffa';
+      const teamFormat = ['2v2', '3v3', '4v4'].includes(msg.teamFormat) ? msg.teamFormat : '2v2';
+      const maxHumans = matchMode === 'team_battle' ? (teamFormat === '4v4' ? 8 : teamFormat === '3v3' ? 6 : 4) : 6;
+      const aiCount = Math.max(0, Math.min(20 - 1, Number(msg.aiCount) || 0));
       const room = {
         code,
         isPrivate: msg.isPrivate !== false,
@@ -645,6 +652,9 @@ wss.on('connection', (ws) => {
         timeOfDay: msg.timeOfDay || 'day',
         laps: Math.max(1, Math.min(5, Number(msg.laps) || 3)),
         aiCount,
+        matchMode,
+        teamFormat,
+        maxHumans,
         status: 'lobby',
         players: new Map(),
       };
@@ -654,6 +664,7 @@ wss.on('connection', (ws) => {
         vehicleId: client.vehicleId,
         vehicleColor: client.vehicleColor,
         ready: false,
+        team: 'A',
         ws,
       });
       rooms.set(code, room);
@@ -669,17 +680,27 @@ wss.on('connection', (ws) => {
         ws.send(JSON.stringify({ type: 'error', message: `Room ${code} not found.` }));
         return;
       }
-      if (room.players.size >= 6) {
-        ws.send(JSON.stringify({ type: 'error', message: 'Room is full (maximum 6 human players).' }));
+      const cap = room.maxHumans || 6;
+      if (room.players.size >= cap) {
+        ws.send(JSON.stringify({ type: 'error', message: `Room is full (maximum ${cap} human players).` }));
         return;
       }
       removeClientFromRoom(ws);
+      // Auto-balance team assignment for Team Battle
+      let teamA = 0;
+      let teamB = 0;
+      for (const p of room.players.values()) {
+        if (p.team === 'B') teamB++;
+        else teamA++;
+      }
+      const assignedTeam = teamA <= teamB ? 'A' : 'B';
       room.players.set(client.id, {
         id: client.id,
         username: client.username,
         vehicleId: client.vehicleId,
         vehicleColor: client.vehicleColor,
         ready: false,
+        team: assignedTeam,
         ws,
       });
       room.aiCount = Math.min(room.aiCount, Math.max(0, 20 - room.players.size));
@@ -690,16 +711,23 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'quick_match') {
       const openPublic = Array.from(rooms.values()).find(
-        (r) => !r.isPrivate && r.status === 'lobby' && r.players.size < 6
+        (r) => !r.isPrivate && r.status === 'lobby' && r.players.size < (r.maxHumans || 6)
       );
       if (openPublic) {
         removeClientFromRoom(ws);
+        let teamA = 0;
+        let teamB = 0;
+        for (const p of openPublic.players.values()) {
+          if (p.team === 'B') teamB++;
+          else teamA++;
+        }
         openPublic.players.set(client.id, {
           id: client.id,
           username: client.username,
           vehicleId: client.vehicleId,
           vehicleColor: client.vehicleColor,
           ready: false,
+          team: teamA <= teamB ? 'A' : 'B',
           ws,
         });
         client.roomCode = openPublic.code;
@@ -716,6 +744,9 @@ wss.on('connection', (ws) => {
           timeOfDay: 'day',
           laps: 3,
           aiCount: 6,
+          matchMode: 'ffa',
+          teamFormat: '2v2',
+          maxHumans: 6,
           status: 'lobby',
           players: new Map(),
         };
@@ -725,6 +756,7 @@ wss.on('connection', (ws) => {
           vehicleId: client.vehicleId,
           vehicleColor: client.vehicleColor,
           ready: false,
+          team: 'A',
           ws,
         });
         rooms.set(code, room);
@@ -751,6 +783,19 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    if (msg.type === 'switch_team') {
+      const targetTeam = msg.team === 'B' ? 'B' : 'A';
+      const perTeamCap = room.matchMode === 'team_battle' ? (room.teamFormat === '4v4' ? 4 : room.teamFormat === '3v3' ? 3 : 2) : 6;
+      const targetCount = Array.from(room.players.values()).filter((p) => p.team === targetTeam && p.id !== client.id).length;
+      if (targetCount >= perTeamCap) {
+        ws.send(JSON.stringify({ type: 'error', message: `Team ${targetTeam} is full (max ${perTeamCap} per team).` }));
+        return;
+      }
+      member.team = targetTeam;
+      broadcastToRoom(room, { type: 'room_state', room: serializeRoom(room) });
+      return;
+    }
+
     if (msg.type === 'update_vehicle') {
       if (msg.vehicleId) member.vehicleId = String(msg.vehicleId);
       if (msg.vehicleColor) member.vehicleColor = String(msg.vehicleColor);
@@ -763,6 +808,20 @@ wss.on('connection', (ws) => {
       if (msg.weather) room.weather = msg.weather;
       if (msg.timeOfDay) room.timeOfDay = msg.timeOfDay;
       if (msg.laps !== undefined) room.laps = Math.max(1, Math.min(5, Number(msg.laps) || 3));
+      if (msg.matchMode === 'ffa' || msg.matchMode === 'team_battle') {
+        room.matchMode = msg.matchMode;
+      }
+      if (['2v2', '3v3', '4v4'].includes(msg.teamFormat)) {
+        room.teamFormat = msg.teamFormat;
+      }
+      room.maxHumans =
+        room.matchMode === 'team_battle'
+          ? room.teamFormat === '4v4'
+            ? 8
+            : room.teamFormat === '3v3'
+              ? 6
+              : 4
+          : 6;
       if (msg.aiCount !== undefined) {
         room.aiCount = Math.max(0, Math.min(20 - room.players.size, Number(msg.aiCount) || 0));
       }

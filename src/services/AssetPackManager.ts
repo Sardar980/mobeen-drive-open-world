@@ -50,9 +50,34 @@ const INSTALLED_KEY = 'mobeen_drive_installed_hd_packs_v1';
 
 class AssetPackManagerService {
   private manifest: HDPacksManifest | null = null;
+  private bundledPackIds = new Set<string>();
+  private bundledChecked = false;
   private abortControllers = new Map<string, AbortController>();
 
+  public async detectBundledOfflinePacks(): Promise<string[]> {
+    if (this.bundledChecked) return Array.from(this.bundledPackIds);
+    this.bundledChecked = true;
+    try {
+      const resp = await fetch('./assets/hd-packs/bundled-index.json');
+      if (resp.ok) {
+        const idx = (await resp.json()) as { bundledOffline?: boolean; packs?: Record<string, unknown[]> };
+        if (idx?.bundledOffline && idx.packs) {
+          for (const pid of Object.keys(idx.packs)) {
+            this.bundledPackIds.add(pid);
+          }
+          if (this.bundledPackIds.size > 0) {
+            this.setInstalledPackIds([...this.getInstalledPackIds(), ...Array.from(this.bundledPackIds)]);
+          }
+        }
+      }
+    } catch {
+      // Web build streams optional 4K packs on demand via manifest
+    }
+    return Array.from(this.bundledPackIds);
+  }
+
   public async loadManifest(): Promise<HDPacksManifest | null> {
+    await this.detectBundledOfflinePacks();
     if (this.manifest) return this.manifest;
     try {
       const resp = await fetch('./assets/hd-packs-manifest.json');
@@ -86,11 +111,11 @@ class AssetPackManagerService {
   public getInstalledPackIds(): string[] {
     try {
       const raw = localStorage.getItem(INSTALLED_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
+      const stored = raw ? JSON.parse(raw) : [];
+      const arr = Array.isArray(stored) ? stored : [];
+      return Array.from(new Set([...arr, ...Array.from(this.bundledPackIds)]));
     } catch {
-      return [];
+      return Array.from(this.bundledPackIds);
     }
   }
 
@@ -103,6 +128,8 @@ class AssetPackManagerService {
   }
 
   public async verifyPackOffline(pack: HDPackDef): Promise<boolean> {
+    await this.detectBundledOfflinePacks();
+    if (this.bundledPackIds.has(pack.id)) return true;
     if (typeof caches === 'undefined') return false;
     try {
       const cache = await caches.open(CACHE_NAME);

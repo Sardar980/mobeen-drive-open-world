@@ -53,10 +53,14 @@ const ENGINE_PROFILES: Record<EngineSoundType, EngineVoiceProfile> = {
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
+  private masterLimiter: DynamicsCompressorNode | null = null;
+  private cockpitFilter: BiquadFilterNode | null = null;
+  private spatialPanner: StereoPannerNode | null = null;
   private musicGain: GainNode | null = null;
   private engineGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private envGain: GainNode | null = null;
+  private inCockpit = false;
 
   private oscA: OscillatorNode | null = null;
   private oscB: OscillatorNode | null = null;
@@ -109,6 +113,21 @@ export class AudioEngine {
     this.engineGain?.gain.setTargetAtTime(this.volumes.engine * 0.48, now, 0.05);
     this.sfxGain?.gain.setTargetAtTime(this.volumes.sfx * 0.58, now, 0.05);
     this.envGain?.gain.setTargetAtTime(this.volumes.environment * 0.34, now, 0.05);
+  }
+
+  public setCockpitAcoustics(inCockpit: boolean): void {
+    if (this.inCockpit === inCockpit) return;
+    this.inCockpit = inCockpit;
+    if (!this.ctx || !this.cockpitFilter) return;
+    const now = this.ctx.currentTime;
+    // Warm, realistic cabin acoustic attenuation inside cockpit; full open-air frequency outdoors
+    this.cockpitFilter.frequency.setTargetAtTime(inCockpit ? 2400 : 18000, now, 0.08);
+  }
+
+  public setSteeringPan(steerNorm: number): void {
+    if (!this.ctx || !this.spatialPanner) return;
+    const clamped = Math.max(-0.22, Math.min(0.22, -steerNorm * 0.18));
+    this.spatialPanner.pan.setTargetAtTime(clamped, this.ctx.currentTime, 0.06);
   }
 
   private async loadSampleBuffer(url: string): Promise<AudioBuffer | null> {
@@ -228,15 +247,35 @@ export class AudioEngine {
       this.ctx = new AudioCtx();
       this.initialized = true;
 
+      this.masterLimiter = this.ctx.createDynamicsCompressor();
+      this.masterLimiter.threshold.value = -6;
+      this.masterLimiter.knee.value = 12;
+      this.masterLimiter.ratio.value = 8;
+      this.masterLimiter.attack.value = 0.003;
+      this.masterLimiter.release.value = 0.14;
+      this.masterLimiter.connect(this.ctx.destination);
+
+      this.cockpitFilter = this.ctx.createBiquadFilter();
+      this.cockpitFilter.type = 'lowpass';
+      this.cockpitFilter.frequency.value = 18000;
+      this.cockpitFilter.Q.value = 0.7;
+      this.cockpitFilter.connect(this.masterLimiter);
+
+      this.spatialPanner = typeof this.ctx.createStereoPanner === 'function' ? this.ctx.createStereoPanner() : null;
+      if (this.spatialPanner) {
+        this.spatialPanner.pan.value = 0;
+        this.spatialPanner.connect(this.cockpitFilter);
+      }
+
       this.musicGain = this.ctx.createGain();
       this.engineGain = this.ctx.createGain();
       this.sfxGain = this.ctx.createGain();
       this.envGain = this.ctx.createGain();
 
-      this.musicGain.connect(this.ctx.destination);
-      this.engineGain.connect(this.ctx.destination);
-      this.sfxGain.connect(this.ctx.destination);
-      this.envGain.connect(this.ctx.destination);
+      this.musicGain.connect(this.masterLimiter);
+      this.engineGain.connect(this.spatialPanner ?? this.cockpitFilter);
+      this.sfxGain.connect(this.cockpitFilter);
+      this.envGain.connect(this.cockpitFilter);
 
       // Engine hybrid chain (recorded CC0 motor loops + harmonic synth backing)
       this.engineFilter = this.ctx.createBiquadFilter();

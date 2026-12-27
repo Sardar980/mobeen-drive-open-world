@@ -1,8 +1,8 @@
 # MOBEEN DRIVE: OPEN WORLD v1.3.0 — REALISTIC GAME ASSET INVENTORY
 
-**Project:** MOBEEN DRIVE: OPEN WORLD (`v1.3.0`, `versionCode 4`)  
+**Project:** MOBEEN DRIVE: OPEN WORLD (`v1.3.0`, `versionCode 5`)  
 **Branding:** `CREATED BY SARDAR MOBEEN • MOBEEN DIGITAL SOLUTIONS`  
-**Total Genuine Usable Content:** **929.39 MiB (974.54 MB)** — Zero dummy files, zero padding, zero duplicate vehicles, zero Kenney toy car models.
+**Signed Android APK Size:** **`983,582,379` bytes (`938.02 MiB` / `983.58 MB`)** — **STRICTLY GREATER THAN 700 MiB (`734,003,200` bytes)**, 100% genuine licensed content (zero dummy files, zero padding, zero duplicate vehicles, zero Kenney toy cars).
 
 ---
 
@@ -12,19 +12,19 @@
 | :--- | :--- | :---: | ---: | ---: | ---: |
 | **Core Bundled Offline Assets** (`public/assets`) | Bundled inside APK + Web | 150+ files | 239,597,905 | 228.50 MiB | 239.60 MB |
 | **Local Offline WASM Decoders** (`public/libs/draco` + `basis`) | Bundled inside APK + Web | 10 files | 4,298,138 | 4.10 MiB | 4.30 MB |
-| **Subtotal — Core Bundled Offline Content** | Installed with APK | — | **243,896,043** | **232.60 MiB** | **243.90 MB** |
-| **Signed Release APK** (`MOBEEN-DRIVE-OPEN-WORLD-v1.3.0.apk`) | Compressed Android APK | 1 APK | **217,115,765** | **207.06 MiB** | **217.12 MB** |
-| **Downloadable 4K HD Asset Packs** (Poly Haven CC0 via `hd-packs-manifest.json`) | In-App Optional Offline Cache | 4 packs (70 files) | **730,641,900** | **696.79 MiB** | **730.64 MB** |
-| **TOTAL GENUINE USABLE GAME CONTENT** | Core Offline + 4K Packs | **230+ assets** | **974,537,943** | **929.39 MiB** | **974.54 MB** |
+| **Bundled Offline 4K HD Asset Packs** (`assets/hd-packs/` via Poly Haven CC0) | Bundled Offline Inside APK (Optional Cache on Web) | 4 packs (70 MD5-verified files) | **730,641,900** | **696.79 MiB** | **730.64 MB** |
+| **Total Uncompressed Usable Public Assets in APK** | Inside `MOBEEN-DRIVE-OPEN-WORLD-v1.3.0.apk` | **230+ verified assets** | **975,944,390** | **930.73 MiB** | **975.94 MB** |
+| **Final Signed Release APK** (`MOBEEN-DRIVE-OPEN-WORLD-v1.3.0.apk`) | Installable Signed Android APK (`versionCode 5`) | 673 APK entries (`noCompress` for zero-decompression streaming) | **983,582,379** | **938.02 MiB** | **983.58 MB** |
 
-### Core Offline Asset Category Breakdown (`public/assets` + `public/libs`)
-- **56 Distinct Realistic 3D Vehicle GLBs:** `124.38 MiB` (`55` in `public/assets/models/vehicles/` + `ferrari.glb` in `public/assets/models/`)
+### Core Offline + Bundled 4K Asset Category Breakdown
+- **56 Distinct Realistic 3D Vehicle GLBs (56 unique SHA-256 hashes, 0 duplicates):** `124.38 MiB` (`55` in `public/assets/models/vehicles/` + `ferrari.glb` in `public/assets/models/`)
 - **Realistic 3D Architectural & Environment GLBs:** `42.43 MiB` (`public/assets/models/env/` + `public/assets/models/nature/`)
 - **Poly Haven CC0 2K PBR Biome & Road Textures:** `24.05 MiB` (`public/assets/textures/pbr/`)
-- **Poly Haven CC0 HDRI Studio & Sky Environment Maps:** `12.90 MiB` (`public/assets/env/` — day, sunset, night, alpine mountain, storm)
-- **Authentic Audio Library (Engines, Skid, Collision, Ambience):** `12.53 MiB` (`public/assets/audio/`)
+- **Poly Haven CC0 1K HDRI Studio & Sky Environment Maps:** `12.90 MiB` (`public/assets/env/` — day, sunset, night, alpine mountain, storm)
+- **Authentic CC0 Audio Library (Engines, Skid, Collision, Ambience, Music — 14 OGG files):** `12.53 MiB` (`public/assets/audio/`)
 - **Driver Character GLBs (`driver_male.glb`, `driver_female.glb`), Original 3D Emblem, UI & Icons:** `12.21 MiB`
 - **Local Draco & Basis Universal WASM Decoders (Zero CDN Dependency):** `4.10 MiB` (`public/libs/`)
+- **Bundled 4K Poly Haven CC0 Offline Packs (`assets/hd-packs/`):** `696.79 MiB` (`730,641,900` bytes — 70 MD5-verified files across 4 packs: `pack-4k-biome-pbr` 30 JPGs = 302.72 MiB, `pack-4k-sky-hdri` 8 HDRs = 170.15 MiB, `pack-4k-photogrammetry` 15 GLTF/BIN/JPGs = 61.66 MiB, `pack-4k-showroom-cockpit` 17 JPGs = 162.27 MiB)
 
 ---
 

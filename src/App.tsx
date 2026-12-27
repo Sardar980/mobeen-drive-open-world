@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Analytics } from '@vercel/analytics/react';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import { AuthScreen } from './components/AuthScreen';
 import { DrivingHUD } from './components/DrivingHUD';
 import { GarageScreen } from './components/GarageScreen';
@@ -706,6 +708,15 @@ export const App: React.FC = () => {
           onClose={() => setShowSettings(false)}
         />
       )}
+
+      {typeof window !== 'undefined' &&
+        window.location.protocol === 'https:' &&
+        window.location.hostname.endsWith('vercel.app') && (
+          <>
+            <Analytics />
+            <SpeedInsights />
+          </>
+        )}
     </div>
   );
 };

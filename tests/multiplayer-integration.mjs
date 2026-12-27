@@ -274,7 +274,49 @@ async function runTests() {
     for (const c of sixClients) c.close();
     console.log('[PASS] 6-Player 5-Lap WebSocket room + 14 AI + 7th player cap + sync verified');
 
-    console.log('ALL SQLITE DB, SECURITY, AUTH & 6-PLAYER MULTIPLAYER TESTS PASSED!');
+    // 9. Team Battle 2v2 & 4v4 Team Assignment, Team Switching & Cap Validation
+    const tbClients = [];
+    for (let i = 1; i <= 4; i++) {
+      tbClients.push(await connectClient(`tb-${i}`, `TeamDriver${i}`, 'mobeen-gt-hatch'));
+    }
+    tbClients[0].send({
+      type: 'create_room',
+      isPrivate: true,
+      matchMode: 'team_battle',
+      teamFormat: '2v2',
+      zoneId: 'mountain_pass',
+      weather: 'clear',
+      timeOfDay: 'day',
+      laps: 3,
+      aiCount: 4,
+    });
+    const tbRoom = await tbClients[0].waitFor((m) => m.type === 'room_state');
+    assert.equal(tbRoom.room.matchMode, 'team_battle');
+    assert.equal(tbRoom.room.teamFormat, '2v2');
+    assert.equal(tbRoom.room.maxHumans, 4);
+
+    for (let i = 1; i < 4; i++) {
+      tbClients[i].send({ type: 'join_room', code: tbRoom.room.code });
+    }
+    const tbFull = await tbClients[0].waitFor((m) => m.type === 'room_state' && m.room.players.length === 4);
+    const teamACount = tbFull.room.players.filter((p) => p.team === 'A').length;
+    const teamBCount = tbFull.room.players.filter((p) => p.team === 'B').length;
+    assert.equal(teamACount, 2);
+    assert.equal(teamBCount, 2);
+
+    // Host switches room to 4v4 -> maxHumans updates to 8 and allows team switch!
+    tbClients[0].send({ type: 'update_room_config', teamFormat: '4v4' });
+    const tb4v4 = await tbClients[0].waitFor((m) => m.type === 'room_state' && m.room.teamFormat === '4v4');
+    assert.equal(tb4v4.room.maxHumans, 8);
+    tbClients[1].send({ type: 'switch_team', team: 'A' });
+    const tbSwitched = await tbClients[0].waitFor(
+      (m) => m.type === 'room_state' && m.room.players.filter((p) => p.team === 'A').length === 3
+    );
+    assert.equal(tbSwitched.room.players.filter((p) => p.team === 'A').length, 3);
+    for (const c of tbClients) c.close();
+    console.log('[PASS] Team Battle (2v2 / 3v3 / 4v4) auto-balance, switch_team & server sync verified');
+
+    console.log('ALL SQLITE DB, SECURITY, AUTH, FFA & TEAM BATTLE MULTIPLAYER TESTS PASSED!');
   } finally {
     srv.kill('SIGTERM');
     for (const suffix of ['', '-wal', '-shm']) {

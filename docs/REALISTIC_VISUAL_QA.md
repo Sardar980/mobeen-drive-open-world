@@ -31,6 +31,7 @@
 | 19 | `docs/screenshots/v13_09_mountain_switchback_road.png` | Karakoram Mountain Switchbacks Gameplay | **PASS** | Winding uphill mountain switchback road with steel cliffside guardrails, yellow hairpin chevron sign, alpine spruce pine forest, rocky Poly Haven PBR slopes, and newly unlocked blue EV at 44 FPS. |
 | 20 | `docs/screenshots/v13_10_android_driving_hud_854x393.png` | Android Landscape Driving HUD (`854×393`) | **PASS** | Zero overlaps across steering buttons, Gear/Speed/N2O cluster, `GAS`, `BRAKE`, `REV`, `DRIFT`, `N2O`, and top quick bar. |
 | 21 | `docs/screenshots/live_v13_lobby.png` | Live Vercel Production Deployment (`mobeen-drive-open-world.vercel.app`) | **PASS** | 0 console/page errors, 0 failed network requests, 56 vehicles in Garage, 120 progressive missions (only Mission 1 initially unlocked). |
+| 22 | `docs/screenshots/v13_11_multiplayer_team_battle.png` | Live Multiplayer Team Battle `4v4` Room + Team Switch | **PASS** | Live SQLite/WebSocket server connected, Room Code `HAGRBW`, `SHARE INVITE` / `WHATSAPP` / Copy buttons, clean 50/50 split `TEAM A (0/4)` vs `TEAM B (1/4)` roster cards, live `JOIN TEAM B` -> `JOIN TEAM A` switch verified, bottom action bar unclipped. |
 
 ---
 
@@ -43,3 +44,4 @@
 5. **Returning-Player Preload Race (`App.tsx`):** Guarded `engine.setSceneMode('showroom')` after asset preload so it never overwrites an active `'driving'` session.
 6. **Mountain Fast-Travel Alignment (`biomes.ts`, `GameEngine.ts`):** Aligned `mountain_pass.spawnPoint` directly onto the Karakoram Switchbacks road centerline (`[-1078.5, -920, 2.27]`) and snapped the chase camera + HDRI sky immediately on `fastTravelToZone()`.
 7. **800×360 Compact Android Sidebar Fit (`styles.css`):** Tightened compact landscape padding and restored the `LVL 1 • 0/500 XP` chip so every lobby control fits unclipped at `800×360`.
+8. **Team Battle 2-Column Layout (`MultiplayerLobby.tsx`):** Replaced reused 4-column `.mp-config-grid` on Team A / Team B roster panels with a dedicated `repeat(2, minmax(0, 1fr))` full-width grid so Team A and Team B render cleanly side-by-side without vertical wrapping or bottom clipping (`v13_11_multiplayer_team_battle.png`).

@@ -420,9 +420,18 @@ export class GameEngine {
     return this.mode;
   }
 
+  public clearAllInputs(): void {
+    this.keys.clear();
+    this.touchInput = { throttle: 0, brake: 0, reverse: 0, steer: 0, handbrake: false, nitro: false };
+    this.tiltSteer = 0;
+    this.pendingShiftUp = false;
+    this.pendingShiftDown = false;
+  }
+
   public setSceneMode(mode: EngineSceneMode): void {
     this.mode = mode;
     this.paused = false;
+    this.clearAllInputs();
     if (mode === 'intro') {
       this.introRenderer.elapsed = 0;
     }
@@ -431,13 +440,17 @@ export class GameEngine {
       this.camera.updateProjectionMatrix();
     }
     if (mode !== 'driving') {
+      this.audio.setCockpitAcoustics(false);
       this.audio.updateDrivingAudio(0, 0, false, 0, 'clear', false);
     }
   }
 
   public setPaused(p: boolean): void {
     this.paused = p;
-    if (p) this.audio.updateDrivingAudio(0, 0, false, 0, this.weatherSystem.weather, false);
+    if (p) {
+      this.clearAllInputs();
+      this.audio.updateDrivingAudio(0, 0, false, 0, this.weatherSystem.weather, false);
+    }
   }
 
   public applySettings(settings: GameSettings): void {
@@ -935,6 +948,8 @@ export class GameEngine {
       if (snap.gear !== this.lastGear && snap.gear > 0) this.audio.playGearShift();
       this.lastGear = snap.gear;
       if (snap.lastImpactImpulse > 5) this.audio.playCollision(snap.lastImpactImpulse);
+      this.audio.setCockpitAcoustics(this.cameraSystem.mode === 'cockpit');
+      this.audio.setSteeringPan(input.steer);
       this.audio.updateDrivingAudio(
         snap.rpm / snap.maxRpm,
         input.throttle,
@@ -1050,6 +1065,8 @@ export class GameEngine {
     window.addEventListener('resize', this.onResize);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onWindowBlur);
+    document.addEventListener('visibilitychange', this.onWindowBlur);
     window.addEventListener('deviceorientation', this.onDeviceOrientation);
 
     const dom = this.renderer.domElement;
@@ -1058,6 +1075,10 @@ export class GameEngine {
     window.addEventListener('pointerup', this.onPointerUp);
     dom.addEventListener('wheel', this.onWheel, { passive: true });
   }
+
+  private onWindowBlur = (): void => {
+    this.clearAllInputs();
+  };
 
   private onResize = (): void => {
     const w = this.container.clientWidth || window.innerWidth;

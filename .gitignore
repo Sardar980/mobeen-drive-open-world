@@ -19,3 +19,4 @@ builds/*.aab
 coverage/
 test-results/
 .backups/
+.android-hd-packs/

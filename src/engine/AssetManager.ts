@@ -83,6 +83,7 @@ export class AssetManager {
    * landmarks & trees, and driver character models. Secondary vehicles stream lazily on demand.
    */
   public async preloadCoreAssets(onProgress?: (p: AssetLoadProgress) => void): Promise<void> {
+    await this.detectBundled4KAssets();
     const tasks: Array<{ label: string; run: () => Promise<void> }> = [
       {
         label: 'Compiling Poly Haven HDRI Sky & Studio Reflections',
@@ -101,14 +102,16 @@ export class AssetManager {
       {
         label: 'Loading Poly Haven CC0 PBR Road, Terrain & Water Maps',
         run: async () => {
+          const devMem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
+          const prefer4K = devMem >= 6 && (this.bundled4KIndex?.size ?? 0) > 0;
           await Promise.all([
             this.loadTexture('./assets/textures/waternormals.jpg', false, 6, 6),
             this.loadTexture('./assets/textures/ferrari_ao.png', false, 1, 1),
-            this.loadPBRSet('asphalt_02', 4, 24),
-            this.loadPBRSet('aerial_grass_rock', 8, 8),
-            this.loadPBRSet('aerial_rocks_02', 6, 6),
-            this.loadPBRSet('aerial_sand', 8, 8),
-            this.loadPBRSet('snow_02', 8, 8),
+            this.loadPBRSet('asphalt_02', 4, 24, prefer4K),
+            this.loadPBRSet('aerial_grass_rock', 8, 8, prefer4K),
+            this.loadPBRSet('aerial_rocks_02', 6, 6, prefer4K),
+            this.loadPBRSet('aerial_sand', 8, 8, prefer4K),
+            this.loadPBRSet('snow_02', 8, 8, prefer4K),
           ]);
           // Background-warm secondary biome PBR sets
           void this.loadPBRSet('asphalt_pit_lane', 4, 24);
@@ -173,21 +176,49 @@ export class AssetManager {
     onProgress?.({ loaded: total, total, percent: 100, stage: 'AAA Realistic 56-Vehicle & Open-World Pipeline Ready' });
   }
 
-  public async loadPBRSet(id: string, repX = 6, repY = 6): Promise<PBRMaterialMaps> {
-    if (this.pbrSets.has(id)) return this.pbrSets.get(id)!;
+  private bundled4KIndex: Set<string> | null = null;
+
+  public async detectBundled4KAssets(): Promise<void> {
+    if (this.bundled4KIndex !== null) return;
+    this.bundled4KIndex = new Set<string>();
+    try {
+      const resp = await fetch('./assets/hd-packs/bundled-index.json');
+      if (resp.ok) {
+        const idx = (await resp.json()) as { packs?: Record<string, Array<{ localPath: string }>> };
+        for (const entries of Object.values(idx.packs ?? {})) {
+          for (const e of entries) this.bundled4KIndex.add(e.localPath);
+        }
+      }
+    } catch {
+      // Optional 4K local pack bundle only present in full offline APK
+    }
+  }
+
+  public async loadPBRSet(id: string, repX = 6, repY = 6, prefer4K = false): Promise<PBRMaterialMaps> {
+    const cacheKey = prefer4K ? `${id}:4k` : id;
+    if (this.pbrSets.has(cacheKey)) return this.pbrSets.get(cacheKey)!;
+
+    const hdBase = `./assets/hd-packs/pack-4k-biome-pbr/${id}`;
+    const has4K =
+      prefer4K &&
+      this.bundled4KIndex?.has(`${hdBase}_diff_4k.jpg`) &&
+      this.bundled4KIndex?.has(`${hdBase}_nor_gl_4k.jpg`) &&
+      this.bundled4KIndex?.has(`${hdBase}_rough_4k.jpg`);
+
     const base = `./assets/textures/pbr/${id}`;
     const [map, normalMap, roughnessMap] = await Promise.all([
-      this.loadTexture(`${base}/diff.jpg`, true, repX, repY),
-      this.loadTexture(`${base}/nor.jpg`, false, repX, repY),
-      this.loadTexture(`${base}/rough.jpg`, false, repX, repY),
+      this.loadTexture(has4K ? `${hdBase}_diff_4k.jpg` : `${base}/diff.jpg`, true, repX, repY),
+      this.loadTexture(has4K ? `${hdBase}_nor_gl_4k.jpg` : `${base}/nor.jpg`, false, repX, repY),
+      this.loadTexture(has4K ? `${hdBase}_rough_4k.jpg` : `${base}/rough.jpg`, false, repX, repY),
     ]);
     const set: PBRMaterialMaps = { map, normalMap, roughnessMap };
-    this.pbrSets.set(id, set);
+    this.pbrSets.set(cacheKey, set);
+    if (!this.pbrSets.has(id)) this.pbrSets.set(id, set);
     return set;
   }
 
   public getPBRSet(id: string): PBRMaterialMaps | null {
-    return this.pbrSets.get(id) ?? null;
+    return this.pbrSets.get(`${id}:4k`) ?? this.pbrSets.get(id) ?? null;
   }
 
   public async loadEnvMap(key: string, path: string): Promise<THREE.Texture | null> {

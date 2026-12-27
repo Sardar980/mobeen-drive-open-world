@@ -236,7 +236,16 @@ export class MultiplayerClient {
     }
   }
 
-  public createRoom(opts: { isPrivate: boolean; zoneId: BiomeId; weather: WeatherType; timeOfDay: TimeOfDay; laps: number; aiCount: number }): void {
+  public createRoom(opts: {
+    isPrivate: boolean;
+    zoneId: BiomeId;
+    weather: WeatherType;
+    timeOfDay: TimeOfDay;
+    laps: number;
+    aiCount: number;
+    matchMode?: 'ffa' | 'team_battle';
+    teamFormat?: '2v2' | '3v3' | '4v4';
+  }): void {
     this.send({ type: 'create_room', ...opts });
   }
 
@@ -256,11 +265,25 @@ export class MultiplayerClient {
     this.send({ type: 'set_ready', ready });
   }
 
+  public switchTeam(team: 'A' | 'B'): void {
+    this.send({ type: 'switch_team', team });
+  }
+
   public updateVehicle(vehicleId: string, vehicleColor: string): void {
     this.send({ type: 'update_vehicle', vehicleId, vehicleColor });
   }
 
-  public updateRoomConfig(patch: Partial<{ zoneId: BiomeId; weather: WeatherType; timeOfDay: TimeOfDay; laps: number; aiCount: number }>): void {
+  public updateRoomConfig(
+    patch: Partial<{
+      zoneId: BiomeId;
+      weather: WeatherType;
+      timeOfDay: TimeOfDay;
+      laps: number;
+      aiCount: number;
+      matchMode: 'ffa' | 'team_battle';
+      teamFormat: '2v2' | '3v3' | '4v4';
+    }>
+  ): void {
     this.send({ type: 'update_room_config', ...patch });
   }
 

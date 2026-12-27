@@ -415,6 +415,10 @@ export interface RaceResultSummary {
   }>;
 }
 
+export type MultiplayerMatchMode = 'ffa' | 'team_battle';
+export type MultiplayerTeamFormat = '2v2' | '3v3' | '4v4';
+export type MultiplayerTeam = 'A' | 'B';
+
 export interface MultiplayerPlayerInfo {
   id: string;
   username: string;
@@ -423,6 +427,7 @@ export interface MultiplayerPlayerInfo {
   ready: boolean;
   isHost: boolean;
   connected: boolean;
+  team?: MultiplayerTeam;
 }
 
 export interface MultiplayerRoomState {
@@ -434,6 +439,9 @@ export interface MultiplayerRoomState {
   timeOfDay: TimeOfDay;
   laps: number;
   aiCount: number;
+  matchMode?: MultiplayerMatchMode;
+  teamFormat?: MultiplayerTeamFormat;
+  maxHumans?: number;
   status: 'lobby' | 'countdown' | 'racing' | 'finished';
   players: MultiplayerPlayerInfo[];
 }
